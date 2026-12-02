@@ -10,13 +10,14 @@ line-length = 100
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "ANN", "PTH", "TID"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["collect_fixtures", "validate_release"]
+known-first-party = ["collect_fixtures", "mcuboot_modes", "validate_release"]
 
 [tool.mypy]
 python_version = "3.13"
 strict = true
 files = [
     "collect_fixtures.py",
+    "mcuboot_modes.py",
     "test_collect_fixtures.py",
     "validate_release.py",
     "test_validate_release.py",

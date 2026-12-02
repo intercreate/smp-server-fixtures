@@ -17,11 +17,11 @@ The invariants, all keyed off this build's short SHA:
 * **Provenance** -- every shipped ``zephyr_*`` asset carries *this* build's SHA,
   so a release can never silently accumulate assets from older builds.
 * **No orphan images** -- every primary image (a ``zephyr_*`` asset that is not a
-  ``.signed.bin`` payload) is named by exactly one manifest entry, so the
+  signed payload) is named by exactly one manifest entry, so the
   manifest fully describes the release and every emulatable asset is launchable.
 * **No dangling entries** -- every entry's ``artifact`` and every file named in a
   ``run`` / ``qemu_cmd`` exists in the directory.
-* **Payloads belong to a fixture** -- every ``.signed.bin`` shares a fixture stem
+* **Payloads belong to a fixture** -- every signed payload shares a fixture stem
   with some entry's ``artifact``.
 
 A pure core (name parsing + the bijection checks) returns a list of
@@ -40,7 +40,7 @@ from typing import Final, NamedTuple
 
 ASSET_PREFIX: Final = "zephyr_"
 SMP_MARKER: Final = "_smp_server_"
-SIGNED_SUFFIX: Final = ".signed.bin"
+PAYLOAD_SUFFIXES: Final = (".signed.bin", ".signed.confirmed.bin")
 # Files a release legitimately carries that are not per-fixture assets.
 NON_ASSET_FILES: Final = frozenset({"manifest.json", "SHA256SUMS"})
 # `-device loader,file=X[,addr=Y]` and `-kernel X` each name a shipped asset.
@@ -96,10 +96,14 @@ def is_payload(name: str) -> bool:
 
     >>> is_payload("zephyr_4.4.0_smp_server_2ad0d6bf_nrf52840dk_serial.signed.bin")
     True
+    >>> is_payload("zephyr_4.4.0_smp_server_2ad0d6bf_mps2_an385_x.signed.confirmed.bin")
+    True
+    >>> is_payload("zephyr_4.4.0_smp_server_2ad0d6bf_mps2_an385_x.slot1.signed.bin")
+    True
     >>> is_payload("zephyr_4.4.0_smp_server_2ad0d6bf_qemu_cortex_m0_serial.merged.hex")
     False
     """
-    return name.endswith(SIGNED_SUFFIX)
+    return name.endswith(PAYLOAD_SUFFIXES)
 
 
 def fixture_stem(name: str) -> str:
@@ -201,7 +205,7 @@ def check_entries_have_files(entries: Sequence[Entry], asset_names: frozenset[st
 
 
 def check_payloads_belong(asset_names: Sequence[str], entries: Sequence[Entry]) -> list[str]:
-    """Every ``.signed.bin`` payload shares a fixture stem with some entry."""
+    """Every signed payload shares a fixture stem with some entry."""
     entry_stems = frozenset(fixture_stem(entry.artifact) for entry in entries)
     return [
         f"payload {name!r} has no matching manifest entry"

@@ -31,7 +31,7 @@ jobs:
           uvx ruff check .
           uvx ruff format --check .
           uvx --with pytest mypy --strict \
-            collect_fixtures.py test_collect_fixtures.py \
+            collect_fixtures.py mcuboot_modes.py test_collect_fixtures.py \
             validate_release.py test_validate_release.py
           uvx pytest
 
