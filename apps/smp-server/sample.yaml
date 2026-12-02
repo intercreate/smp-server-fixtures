@@ -631,3 +631,40 @@ tests:
       - *mps2_doitall_mcuboot_log
       - *mps2_doitall_mcuboot_dbg
       - CONFIG_MCUMGR_TRANSPORT_NETBUF_SIZE=2048
+
+  # ---------------------------------------------------------------------------
+  # Execute-in-place MCUboot on mps2/an385. The sim-flash backing store lives in
+  # SSRAM1 and the slots are linked at its mirror (sysbuild/mcuboot_xip.overlay),
+  # so MCUboot can swap or direct-XIP like on a real MCU instead of RAM-loading.
+  # ---------------------------------------------------------------------------
+
+  # Swap-mode serial recovery (#13 row 3): MCUboot's default SWAP_USING_OFFSET,
+  # with recovery that uploads to the slot `image` names and writes image state.
+  # Nothing is preloaded -- QEMU's loader re-copies a preload on every reset, which
+  # would undo a swap -- so the device boots into recovery and the client installs
+  # the app with a default (image 0) upload to the primary. From then on uploads,
+  # swaps, reverts and confirms persist across resets.
+  smp_server.fixture.serial_recovery_swap.mps2_an385:
+    sysbuild: true
+    platform_allow: [mps2/an385]
+    integration_platforms: [mps2/an385]
+    extra_args:
+      - &mps2_xip_suffix FILE_SUFFIX="xip"
+      - >-
+        EXTRA_CONF_FILE="serial.conf;
+        grp_os.conf;
+        grp_fs.conf;
+        grp_shell.conf;
+        grp_stat.conf;
+        grp_settings.conf;
+        grp_enum.conf;
+        grp_zbasic.conf;
+        grp_img.conf;
+        xip.conf"
+      - &mps2_xip_overlay EXTRA_DTC_OVERLAY_FILE="mps2_an385_xip_app.overlay"
+      - *mps2_doitall_mcuboot
+      - *mps2_doitall_unsigned
+      - *mps2_doitall_hex
+      - *mps2_doitall_log
+      - *mps2_doitall_mcuboot_log
+      - *mps2_doitall_mcuboot_dbg
