@@ -61,11 +61,11 @@
 	partitions {
 		slot1_partition: partition@90000 {
 			label = "image-1";
-			reg = <0x00090000 0x00081000>;
+			reg = <0x00090000 0x00080000>;
 		};
-		storage_partition: partition@111000 {
+		storage_partition: partition@110000 {
 			label = "storage";
-			reg = <0x00111000 0x0003f000>;
+			reg = <0x00110000 0x00040000>;
 		};
 	};
 };

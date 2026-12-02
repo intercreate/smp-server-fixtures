@@ -692,3 +692,37 @@ tests:
       - *mps2_doitall_mcuboot_log
       - *mps2_doitall_mcuboot_dbg
 
+  # Direct-XIP with revert (#13 row 5, intercreate/smpmgr#116's board mode): MCUboot
+  # runs the highest-version marked image in place from either slot, so every image
+  # is linked for one slot. Sysbuild's slot1-partition variant builds the slot-1
+  # image (smp-server_slot1_variant); the app's next upload goes to the slot it is
+  # not running from, so the client picks the payload linked for that slot. slot 0
+  # is preloaded with the padded, confirmed image (an unmarked one would be erased);
+  # recovery's state write only ever marks the secondary, so it could not mark an
+  # image installed into slot 0. Writes to slot 1 persist across resets.
+  smp_server.fixture.serial_recovery_direct_xip_revert.mps2_an385:
+    sysbuild: true
+    platform_allow: [mps2/an385]
+    integration_platforms: [mps2/an385]
+    extra_args:
+      - *mps2_xip_suffix
+      - >-
+        EXTRA_CONF_FILE="serial.conf;
+        grp_os.conf;
+        grp_fs.conf;
+        grp_shell.conf;
+        grp_stat.conf;
+        grp_settings.conf;
+        grp_enum.conf;
+        grp_zbasic.conf;
+        grp_img.conf;
+        xip.conf;
+        revert.conf"
+      - *mps2_xip_overlay
+      - *mps2_doitall_mcuboot
+      - SB_CONFIG_MCUBOOT_MODE_DIRECT_XIP_WITH_REVERT=y
+      - *mps2_doitall_unsigned
+      - *mps2_doitall_hex
+      - *mps2_doitall_log
+      - *mps2_doitall_mcuboot_log
+      - *mps2_doitall_mcuboot_dbg

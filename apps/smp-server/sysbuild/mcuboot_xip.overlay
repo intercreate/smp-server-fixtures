@@ -1,5 +1,6 @@
 /*
- * MCUboot image DT for the XIP (swap) serial-recovery fixture (FILE_SUFFIX="xip").
+ * MCUboot image DT for the XIP serial-recovery fixtures, swap and direct-XIP
+ * (FILE_SUFFIX="xip").
  * Must agree with the application's memory map (mps2_an385_xip_app.overlay).
  *
  * Unlike the RAM_LOAD fixtures, the image slots execute in place. QEMU mirrors
@@ -65,8 +66,10 @@
 
 /*
  * MCUboot runs from flash0 @ 0x0; boot_partition only supplies its link offset
- * (0), as in mcuboot_recovery.overlay. swap-using-offset needs the secondary
- * slot one erase block larger than the primary.
+ * (0), as in mcuboot_recovery.overlay. The slots are equal: Zephyr pads the
+ * confirmed image to slot1's size, and direct-XIP reads it from slot0, so a larger
+ * slot1 would put the padded trailer past slot0's end. swap-using-offset accepts
+ * equal slots at the cost of one usable sector.
  */
 &flash_sim0 {
 	reg = <0x00500000 0x00200000>;
@@ -84,11 +87,11 @@
 		};
 		slot1_partition: partition@90000 {
 			label = "image-1";
-			reg = <0x00090000 0x00081000>;
+			reg = <0x00090000 0x00080000>;
 		};
-		storage_partition: partition@111000 {
+		storage_partition: partition@110000 {
 			label = "storage";
-			reg = <0x00111000 0x0003f000>;
+			reg = <0x00110000 0x00040000>;
 		};
 	};
 };
