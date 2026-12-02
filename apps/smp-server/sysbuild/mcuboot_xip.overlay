@@ -11,7 +11,7 @@
  * overlap its own code.
  *
  *   0x00000000  64K  flash0 (SSRAM1)    -- MCUboot's own code, at the reset vector
- *   0x00100000  2M   FlashSim (SSRAM1)  -- boot | slot0 | slot1 | storage
+ *   0x00100000  2M   FlashSim (SSRAM1)  -- boot | slot0 | slot1 | storage | slot2 | slot3
  *   0x00500000  2M   flash_sim0         -- the mirror of FlashSim
  *   0x20000000  256K                    -- mcuboot runtime
  *   0x203ffc00  1K   RetainedMem        -- boot mode
@@ -92,6 +92,14 @@
 		storage_partition: partition@110000 {
 			label = "storage";
 			reg = <0x00110000 0x00040000>;
+		};
+		slot2_partition: partition@150000 {
+			label = "image-2";
+			reg = <0x00150000 0x00058000>;
+		};
+		slot3_partition: partition@1a8000 {
+			label = "image-3";
+			reg = <0x001a8000 0x00058000>;
 		};
 	};
 };

@@ -673,7 +673,7 @@ tests:
     integration_platforms: [mps2/an385]
     extra_args:
       - &mps2_xip_suffix FILE_SUFFIX="xip"
-      - >-
+      - &mps2_xip_conf >-
         EXTRA_CONF_FILE="serial.conf;
         grp_os.conf;
         grp_fs.conf;
@@ -691,6 +691,31 @@ tests:
       - *mps2_doitall_log
       - *mps2_doitall_mcuboot_log
       - *mps2_doitall_mcuboot_dbg
+
+  # serial_recovery_swap with two updateable images (#13 row 4): image 1 swaps
+  # between slot2 and slot3, and the app's upload `image` field is an image index
+  # (intercreate/smpmgr#3). MCUboot boots only when both primaries hold a valid
+  # image, so the client installs image 0 with a recovery `image` 0 upload and
+  # image 1 with a recovery `image` 3 (slot2) upload before the first reset.
+  # Zephyr's default policy denies confirming image 1, which is not the running
+  # image (IMG_MGMT_ERR_IMAGE_CONFIRMATION_DENIED), so a test-marked image 1 is
+  # swapped in at one reset and reverted at the next.
+  smp_server.fixture.serial_recovery_swap_2_images.mps2_an385:
+    sysbuild: true
+    platform_allow: [mps2/an385]
+    integration_platforms: [mps2/an385]
+    extra_args:
+      - *mps2_xip_suffix
+      - *mps2_xip_conf
+      - *mps2_xip_overlay
+      - *mps2_doitall_mcuboot
+      - *mps2_doitall_unsigned
+      - *mps2_doitall_hex
+      - *mps2_doitall_log
+      - *mps2_doitall_mcuboot_log
+      - *mps2_doitall_mcuboot_dbg
+      - CONFIG_UPDATEABLE_IMAGE_NUMBER=2
+      - mcuboot_CONFIG_UPDATEABLE_IMAGE_NUMBER=2
 
   # Direct-XIP with revert (#13 row 5, intercreate/smpmgr#116's board mode): MCUboot
   # runs the highest-version marked image in place from either slot, so every image

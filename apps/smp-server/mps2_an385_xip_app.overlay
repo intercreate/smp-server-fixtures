@@ -6,8 +6,6 @@
  * as in the RAM_LOAD fixtures.
  */
 /delete-node/ &sram0;
-/delete-node/ &slot1_partition;
-/delete-node/ &storage_partition;
 
 / {
 	sram0: memory@20000000 {
@@ -59,13 +57,13 @@
 	reg = <0x00500000 0x00200000>;
 
 	partitions {
-		slot1_partition: partition@90000 {
-			label = "image-1";
-			reg = <0x00090000 0x00080000>;
+		slot2_partition: partition@150000 {
+			label = "image-2";
+			reg = <0x00150000 0x00058000>;
 		};
-		storage_partition: partition@110000 {
-			label = "storage";
-			reg = <0x00110000 0x00040000>;
+		slot3_partition: partition@1a8000 {
+			label = "image-3";
+			reg = <0x001a8000 0x00058000>;
 		};
 	};
 };
