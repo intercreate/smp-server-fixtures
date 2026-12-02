@@ -22,9 +22,14 @@ ships a machine-readable [`manifest.json`](#manifest) describing every fixture.
 | **`udp6`** | native_sim | UDP over IPv6 (`[::1]:1337`). |
 | **`serial_fs`, `udp_fs`** | native_sim | littlefs mounted at `/lfs1` for fs-group file upload/download. |
 | **`serial`** (roomy) | mps2 | Cortex-M3, 4 MB SRAM via a flash overlay: one runnable image with **every** non-img group, fs file round-trips, and large buffers. |
-| **`serial_recovery`** | mps2 | Do-it-all MCUboot RAM_LOAD image — boots **straight into the full app** (every group incl. img) serving SMP on uart0 and logging on uart1. `os reset boot_mode=1` re-enters MCUboot **serial recovery** on demand; an upload there persists across the soft reset (slots live in a non-erased RAM-backed flash simulator). Recovery advertises the MCUmgr params command, so a client can negotiate buffers against the bootloader (see `recovery_buf_size`). Launched with two QEMU loaders: the MCUboot `.hex` plus the `.signed.bin` dropped into slot0. |
+| **`serial_recovery`** | mps2 | Do-it-all MCUboot RAM_LOAD image — boots **straight into the full app** (every group incl. img) serving SMP on uart0 and logging on uart1. `os reset boot_mode=1` re-enters MCUboot **serial recovery** on demand (the boot mode is retained across the soft reset; slot0 is not, see [the loader note](#qemus-loader-re-copies-a-preload-on-every-reset)). Recovery advertises the MCUmgr params command, so a client can negotiate buffers against the bootloader (see `recovery_buf_size`). Launched with two QEMU loaders: the MCUboot `.hex` plus the `.signed.bin` dropped into slot0. |
 | **`serial_recovery_raw`** | mps2 | The `serial_recovery` image, but both MCUboot recovery and the app speak the **raw** (non-console) SMP serial encoding — no base64/CRC/console framing, packets framed by the SMP header length (`CONFIG_BOOT_SERIAL_RAW_PROTOCOL` + `CONFIG_UART_MCUMGR_RAW_PROTOCOL`). For testing a client's raw serial transport against a real recovery server. Same two-loader launch as `serial_recovery`. |
 | **`serial_recovery_raw_cobs`** | mps2 | The `serial_recovery_raw` image, but MCUboot recovery wraps each raw SMP packet as `COBS(header ‖ payload ‖ CRC16) ‖ 0x00` (`CONFIG_BOOT_SERIAL_RAW_PROTOCOL_COBS`) — a self-synchronising, CRC-checked framing. Needs an out-of-tree MCUboot patch ([intercreate/mcuboot#5](https://github.com/intercreate/mcuboot/pull/5)) carried by [`patches.yml`](patches.yml); built by the isolated `build-patched` CI job so every other fixture stays on pinned upstream sources. The app stays plain raw. |
+| **`serial_recovery_revert`** | mps2 | The do-it-all recovery image under MCUboot **RAM_LOAD_WITH_REVERT**: an upload that isn't marked is erased at the next reset ("Erasing faulty image"), and a test-marked one boots once and is reverted unless the app confirms it. Recovery adds `MCUBOOT_SERIAL_DIRECT_IMAGE_UPLOAD` (recovery `image` 2 = the secondary slot) and `BOOT_SERIAL_IMG_GRP_IMAGE_STATE` (image state read and write), so it can stage an A/B update like the app. Slot0 is preloaded with the padded, confirmed `.signed.confirmed.bin`. Built by `build-patched`: the app carries a backport of [zephyrproject-rtos/zephyr#107960](https://github.com/zephyrproject-rtos/zephyr/pull/107960), without which `img_mgmt` reports slot 0 as active in this mode. |
+| **`serial_recovery_revert_direct_upload`** | mps2 | `serial_recovery_revert` with `CONFIG_MCUMGR_GRP_IMG_DIRECT_UPLOAD`: the app's upload `image` field is a slot + 1 (1 = slot 0, 2 = slot 1, 0 = any unused, non-active slot). Built by `build-patched`, as above. |
+| **`serial_recovery_swap`** | mps2 | Execute-in-place MCUboot in its default **swap** mode (swap-using-offset), with the same recovery Kconfigs as `serial_recovery_revert`. Nothing is preloaded: the device starts in serial recovery, and the client installs `.signed.bin` with a recovery `image` 0 upload. From then on, uploads, swaps, reverts and confirms persist across resets. |
+| **`serial_recovery_swap_2_images`** | mps2 | `serial_recovery_swap` with two updateable images: the app's upload `image` field is an image index, and image 1 swaps between slot2 and slot3. MCUboot boots only once both primaries hold an image, so the client installs `.signed.bin` as image 0 (recovery `image` 0) and as image 1 (recovery `image` 3). Zephyr's default policy denies confirming image 1 (`IMG_MGMT_ERR_IMAGE_CONFIRMATION_DENIED`), so a test-marked image 1 swaps in at one reset and back at the next. |
+| **`serial_recovery_direct_xip_revert`** | mps2 | Execute-in-place MCUboot in **DIRECT_XIP_WITH_REVERT**: it runs the highest-version marked image in place from either slot. An image is linked for one slot, so the release also ships `.slot1.signed.bin`, built for slot 1; the app's next upload goes to the slot it isn't running from. Slot0 is preloaded with `.signed.confirmed.bin`. |
 | **`serial`** | qemu_cortex_m0 | Merged MCUboot + signed app — exercises the img (DFU) group under emulation. |
 | **`serial`, `ble`, `serial_recovery`** | nrf52840dk | Build-only images for a hardware bench. |
 
@@ -35,9 +40,27 @@ in [`apps/smp-server/sample.yaml`](apps/smp-server/sample.yaml).
 > The emulated `serial_recovery` / mps2 fixture is a single MCUboot RAM_LOAD
 > image that boots **straight into the full app** (every group incl. img) and
 > re-enters recovery on demand: `os reset boot_mode=1` (retained boot mode)
-> drops back into MCUboot serial recovery, and an upload there persists across
-> the soft reset because the image slots live in a non-erased RAM-backed flash
-> simulator. See [Use a fixture](#use-a-fixture) for the two-loader launch.
+> drops back into MCUboot serial recovery. The image slots live in a non-erased
+> RAM-backed flash simulator, so slot1 keeps what is written to it across resets.
+> See [Use a fixture](#use-a-fixture) for the two-loader launch.
+
+### QEMU's loader re-copies a preload on every reset
+
+QEMU's `-device loader` registers a ROM blob, which QEMU writes again at every
+system reset, including a guest-requested one. So whatever a client writes to a
+preloaded slot is undone at the next reset. The fixtures that boot straight into
+the app preload slot0: an upload to slot1 persists, but an upload to slot0 (such
+as recovery's default `image` 0) is lost at the reset. The swap fixtures preload
+nothing for this reason.
+
+### Upgrade images for the revert fixtures
+
+In the revert modes MCUboot boots the highest-version image, and slot0 wins a
+tie. Every shipped image is version 0.0.0, so an upgrade has to be re-versioned
+before upload. The images are hash-only (`SB_CONFIG_BOOT_SIGNATURE_TYPE_NONE`):
+rewrite the version in the header and recompute the SHA256 TLV over the header
+and body. For `serial_recovery_direct_xip_revert`, the image for slot1 is
+`.slot1.signed.bin`.
 
 ## Get a fixture
 
@@ -45,7 +68,9 @@ Prebuilt fixtures are attached to GitHub releases as
 `zephyr_<zephyr-version>_smp_server_<git-sha>_<target>_<config>.<ext>` with a
 `SHA256SUMS` and a `manifest.json`. Extensions: `.exe` (native_sim), `.hex` (a
 plain emulated image), `.merged.hex` (MCUboot + app), `.signed.bin` (the app
-image to upload via the img group). Every build is kept as a permanent release
+image to upload via the img group), `.signed.confirmed.bin` (the app padded to a
+slot with a confirmed trailer, preloaded by the revert fixtures) and
+`.slot1.signed.bin` (the app linked for slot1, for direct-XIP). Every build is kept as a permanent release
 tagged by its commit SHA, and the newest is always marked as the repo's
 [latest release](https://github.com/intercreate/smp-server-fixtures/releases/latest)
 — so `releases/latest/download/manifest.json` always resolves the most recent
@@ -78,8 +103,12 @@ client can build its test registry instead of hardcoding fixture rows. Fields:
 | `udp_port` | UDP listen port (`null` for non-UDP). |
 | `groups` | Enabled MCUmgr command groups, e.g. `["os","stat","fs","enum"]`. |
 | `mcuboot`, `serial_recovery` | Whether the image carries MCUboot / is a recovery image. |
+| `mcuboot_mode` | The MCUboot mode the app was built for, from its `CONFIG_MCUBOOT_BOOTLOADER_MODE_*` (e.g. `ram_load`, `ram_load_with_revert`, `swap_using_offset`, `direct_xip_with_revert`); `null` without MCUboot. |
+| `updateable_images` | The app's `CONFIG_UPDATEABLE_IMAGE_NUMBER`. Above 1, the app's upload `image` field is an image index. |
+| `img_direct_upload` | The app's `CONFIG_MCUMGR_GRP_IMG_DIRECT_UPLOAD`: its upload `image` field is a slot + 1. |
+| `recovery_direct_image_upload`, `recovery_image_state` | MCUboot's `CONFIG_MCUBOOT_SERIAL_DIRECT_IMAGE_UPLOAD` (recovery's `image` field names a slot, 2 = slot1) and `CONFIG_BOOT_SERIAL_IMG_GRP_IMAGE_STATE` (recovery serves image state read and write). |
 | `run` | Launch command for native_sim (`null` otherwise). |
-| `qemu_cmd` | QEMU launch command for emulated targets, with `<PORT>` to fill in (`null` otherwise). For the do-it-all `serial_recovery` / mps2 fixture this carries two `-device loader` entries (MCUboot `.hex` plus the app `.signed.bin` dropped into slot0). |
+| `qemu_cmd` | QEMU launch command for emulated targets, with `<PORT>` to fill in (`null` otherwise). For the mps2 `serial_recovery*` fixtures uart1 (the log) is `-serial null`, and the fixtures that boot straight into the app carry a second `-device loader` with the slot0 preload (`.signed.bin`, or `.signed.confirmed.bin` in the revert modes). |
 
 ## Use a fixture
 
@@ -141,8 +170,13 @@ $ qemu-system-arm -cpu cortex-m3 -machine mps2-an385 -nographic \
 ```
 
 Send `os reset boot_mode=1` (retained boot mode) to re-enter MCUboot serial
-recovery; an upload there persists across the soft reset, since the slots live
-in a non-erased RAM-backed flash simulator.
+recovery. Recovery's uploads go to slot0, which QEMU re-copies from the preload
+at the next reset (see [the loader note](#qemus-loader-re-copies-a-preload-on-every-reset)).
+
+**Swap fixtures (mps2)** start in serial recovery with empty slots. Install the
+app with a recovery upload of `.signed.bin` to `image` 0 (for
+`serial_recovery_swap_2_images`, also to `image` 3), then reset; the manifest's
+`qemu_cmd` launches them with MCUboot's `.hex` alone.
 
 ## Build locally
 
