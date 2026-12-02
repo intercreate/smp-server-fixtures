@@ -527,7 +527,7 @@ tests:
     integration_platforms: [mps2/an385]
     extra_args:
       - *mps2_doitall_suffix
-      - >-
+      - &mps2_revert_conf >-
         EXTRA_CONF_FILE="serial.conf;
         grp_os.conf;
         grp_fs.conf;
@@ -547,8 +547,31 @@ tests:
       - *mps2_doitall_log
       - *mps2_doitall_mcuboot_log
       - *mps2_doitall_mcuboot_dbg
-      - mcuboot_CONFIG_MCUBOOT_SERIAL_DIRECT_IMAGE_UPLOAD=y
-      - mcuboot_CONFIG_BOOT_SERIAL_IMG_GRP_IMAGE_STATE=y
+      - &mps2_recovery_direct mcuboot_CONFIG_MCUBOOT_SERIAL_DIRECT_IMAGE_UPLOAD=y
+      - &mps2_recovery_state mcuboot_CONFIG_BOOT_SERIAL_IMG_GRP_IMAGE_STATE=y
+
+  # serial_recovery_revert, but the app's upload `image` field is also a slot + 1
+  # (CONFIG_MCUMGR_GRP_IMG_DIRECT_UPLOAD), as recovery's is: 1 = slot 0, 2 = slot 1,
+  # 0 = any unused, non-active slot (intercreate/smpmgr#3).
+  smp_server.fixture.serial_recovery_revert_direct_upload.mps2_an385:
+    sysbuild: true
+    tags: [smp_server, fixture, patched]
+    platform_allow: [mps2/an385]
+    integration_platforms: [mps2/an385]
+    extra_args:
+      - *mps2_doitall_suffix
+      - *mps2_revert_conf
+      - *mps2_doitall_overlay
+      - *mps2_doitall_mcuboot
+      - SB_CONFIG_MCUBOOT_MODE_RAM_LOAD_WITH_REVERT=y
+      - *mps2_doitall_unsigned
+      - *mps2_doitall_hex
+      - *mps2_doitall_log
+      - *mps2_doitall_mcuboot_log
+      - *mps2_doitall_mcuboot_dbg
+      - *mps2_recovery_direct
+      - *mps2_recovery_state
+      - CONFIG_MCUMGR_GRP_IMG_DIRECT_UPLOAD=y
 
   # mps2/an385 buffer-size matrix on the do-it-all RAM_LOAD image: the same
   # every-group-incl-img recovery fixture above, swept across
@@ -668,3 +691,4 @@ tests:
       - *mps2_doitall_log
       - *mps2_doitall_mcuboot_log
       - *mps2_doitall_mcuboot_dbg
+
