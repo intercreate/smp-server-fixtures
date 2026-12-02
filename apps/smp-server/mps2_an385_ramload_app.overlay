@@ -75,6 +75,15 @@
 	};
 };
 
+/*
+ * zephyr,flash is where the revert modes' imgtool --align comes from; it must be
+ * the slots' write alignment (flash_sim0 below) for a padded trailer to land where
+ * MCUboot reads it.
+ */
+&flash0 {
+	write-block-size = <4>;
+};
+
 /* Slots + storage match the MCUboot image: same 0-based sim-flash offsets. */
 &flash_sim0 {
 	reg = <0x00000000 0x00200000>;	/* 2 MB, FlashSim backing store */

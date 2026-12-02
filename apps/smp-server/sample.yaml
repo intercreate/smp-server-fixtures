@@ -511,6 +511,45 @@ tests:
       - *mps2_doitall_raw_protocol
       - mcuboot_CONFIG_BOOT_SERIAL_RAW_PROTOCOL_COBS=y
 
+  # Test-mark / revert: the do-it-all image in RAM_LOAD_WITH_REVERT. MCUboot boots
+  # the highest-version slot only if its trailer is marked: an unmarked upload is
+  # erased as faulty, and a test-marked one boots once, then is erased unless
+  # confirmed (intercreate/smpmgr#116). Recovery uploads to the slot the `image`
+  # field names (2 = secondary; DIRECT_IMAGE_UPLOAD) and lists and writes image
+  # state (IMAGE_STATE), so it can stage an A/B update like the app. The preload is
+  # the padded, confirmed image (an unmarked one would be erased at first boot);
+  # `patched` carries zephyrproject-rtos/zephyr#107960, without which the app always
+  # reports slot 0 as active.
+  smp_server.fixture.serial_recovery_revert.mps2_an385:
+    sysbuild: true
+    tags: [smp_server, fixture, patched]
+    platform_allow: [mps2/an385]
+    integration_platforms: [mps2/an385]
+    extra_args:
+      - *mps2_doitall_suffix
+      - >-
+        EXTRA_CONF_FILE="serial.conf;
+        grp_os.conf;
+        grp_fs.conf;
+        grp_shell.conf;
+        grp_stat.conf;
+        grp_settings.conf;
+        grp_enum.conf;
+        grp_zbasic.conf;
+        grp_img.conf;
+        ramload.conf;
+        revert.conf"
+      - *mps2_doitall_overlay
+      - *mps2_doitall_mcuboot
+      - SB_CONFIG_MCUBOOT_MODE_RAM_LOAD_WITH_REVERT=y
+      - *mps2_doitall_unsigned
+      - *mps2_doitall_hex
+      - *mps2_doitall_log
+      - *mps2_doitall_mcuboot_log
+      - *mps2_doitall_mcuboot_dbg
+      - mcuboot_CONFIG_MCUBOOT_SERIAL_DIRECT_IMAGE_UPLOAD=y
+      - mcuboot_CONFIG_BOOT_SERIAL_IMG_GRP_IMAGE_STATE=y
+
   # mps2/an385 buffer-size matrix on the do-it-all RAM_LOAD image: the same
   # every-group-incl-img recovery fixture above, swept across
   # CONFIG_MCUMGR_TRANSPORT_NETBUF_SIZE. mps2's UART paces the link (no PTY-burst
