@@ -24,6 +24,8 @@ def make_outputs(
     has_mcuboot_hex: bool = False,
     has_mcuboot_elf: bool = False,
     has_signed: bool = False,
+    has_signed_confirmed: bool = False,
+    has_slot1_signed: bool = False,
 ) -> cf.BuildOutputs:
     return cf.BuildOutputs(
         has_exe=has_exe,
@@ -33,6 +35,8 @@ def make_outputs(
         has_mcuboot_hex=has_mcuboot_hex,
         has_mcuboot_elf=has_mcuboot_elf,
         has_signed=has_signed,
+        has_signed_confirmed=has_signed_confirmed,
+        has_slot1_signed=has_slot1_signed,
     )
 
 
@@ -203,7 +207,9 @@ def test_run_command_only_for_exe() -> None:
 
 
 def test_qemu_command_exact_for_merged_hex() -> None:
-    cmd = cf.qemu_command("qemu_cortex_m0", cf.MergedHex("ZZZ.merged.hex", "merged_a.hex"), None)
+    cmd = cf.qemu_command(
+        "qemu_cortex_m0", cf.MergedHex("ZZZ.merged.hex", "merged_a.hex"), None, False
+    )
     assert cmd == (
         "qemu-system-arm -cpu cortex-m0 -machine microbit -nographic "
         "-chardev socket,id=con,host=127.0.0.1,port=<PORT>,server=on,wait=off "
@@ -212,14 +218,14 @@ def test_qemu_command_exact_for_merged_hex() -> None:
 
 
 def test_qemu_command_elf_uses_kernel() -> None:
-    cmd = cf.qemu_command("mps2_an385", cf.Elf("ZZZ.elf", "zephyr/zephyr.elf"), None)
+    cmd = cf.qemu_command("mps2_an385", cf.Elf("ZZZ.elf", "zephyr/zephyr.elf"), None, False)
     assert cmd is not None
     assert "-cpu cortex-m3 -machine mps2-an385" in cmd
     assert cmd.endswith("-kernel ZZZ.elf")
 
 
 def test_qemu_command_none_for_non_emulated() -> None:
-    assert cf.qemu_command("native_sim", cf.Exe("n.exe", "zephyr/zephyr.exe"), None) is None
+    assert cf.qemu_command("native_sim", cf.Exe("n.exe", "zephyr/zephyr.exe"), None, False) is None
 
 
 def test_qemu_command_two_loader_serial_recovery() -> None:
@@ -227,6 +233,7 @@ def test_qemu_command_two_loader_serial_recovery() -> None:
         "mps2_an385",
         cf.Hex("BOOT.hex", "mcuboot/zephyr/zephyr.hex"),
         cf.SecondLoader(file="APP.signed.bin", addr="0x20050000"),
+        True,
     )
     assert cmd == (
         "qemu-system-arm -cpu cortex-m3 -machine mps2-an385 -nographic "
@@ -241,13 +248,55 @@ def test_qemu_command_two_loader_serial_recovery() -> None:
 def test_second_loader_only_for_serial_recovery_hex_with_signed() -> None:
     boot_hex = cf.Hex("BASE.hex", "mcuboot/zephyr/zephyr.hex")
     boot_elf = cf.Elf("BASE.elf", "mcuboot/zephyr/zephyr.elf")
-    assert cf.second_loader("serial_recovery", "BASE", boot_hex, True) == cf.SecondLoader(
-        file="BASE.signed.bin", addr="0x20050000"
-    )
-    assert cf.second_loader("serial_recovery", "BASE", boot_hex, False) is None
-    assert cf.second_loader("serial", "BASE", boot_hex, True) is None
+    signed = make_outputs(has_mcuboot_hex=True, has_signed=True)
+    assert cf.second_loader(
+        "serial_recovery", "BASE", boot_hex, signed, "ram_load"
+    ) == cf.SecondLoader(file="BASE.signed.bin", addr="0x20050000")
+    assert cf.second_loader("serial_recovery", "BASE", boot_hex, make_outputs(), "ram_load") is None
+    assert cf.second_loader("serial", "BASE", boot_hex, signed, "ram_load") is None
     # The .elf fallback never carries a second loader (ROM regions would overlap).
-    assert cf.second_loader("serial_recovery", "BASE", boot_elf, True) is None
+    assert cf.second_loader("serial_recovery", "BASE", boot_elf, signed, "ram_load") is None
+
+
+def test_second_loader_revert_modes_preload_the_confirmed_image() -> None:
+    # A revert mode boots only a marked image: an unconfirmed preload would be
+    # erased, so with no confirmed payload there is no second loader at all.
+    boot_hex = cf.Hex("BASE.hex", "mcuboot/zephyr/zephyr.hex")
+    both = make_outputs(has_mcuboot_hex=True, has_signed=True, has_signed_confirmed=True)
+    assert cf.second_loader(
+        "serial_recovery_revert", "BASE", boot_hex, both, "ram_load_with_revert"
+    ) == cf.SecondLoader(file="BASE.signed.confirmed.bin", addr="0x20050000")
+    assert cf.second_loader(
+        "serial_recovery_direct_xip_revert", "BASE", boot_hex, both, "direct_xip_with_revert"
+    ) == cf.SecondLoader(file="BASE.signed.confirmed.bin", addr="0x00510000")
+    signed_only = make_outputs(has_mcuboot_hex=True, has_signed=True)
+    assert (
+        cf.second_loader(
+            "serial_recovery_revert", "BASE", boot_hex, signed_only, "ram_load_with_revert"
+        )
+        is None
+    )
+
+
+def test_second_loader_none_for_swap_and_unknown_mode() -> None:
+    # A swap fixture's slots must survive resets, so nothing is preloaded.
+    boot_hex = cf.Hex("BASE.hex", "mcuboot/zephyr/zephyr.hex")
+    signed = make_outputs(has_mcuboot_hex=True, has_signed=True)
+    assert (
+        cf.second_loader("serial_recovery_swap", "B", boot_hex, signed, "swap_using_offset") is None
+    )
+    assert cf.second_loader("serial_recovery", "B", boot_hex, signed, None) is None
+
+
+def test_payloads_in_fixed_order() -> None:
+    assert cf.payloads(make_outputs()) == ()
+    assert cf.payloads(
+        make_outputs(has_signed=True, has_signed_confirmed=True, has_slot1_signed=True)
+    ) == (
+        ("smp-server/zephyr/zephyr.signed.bin", "signed.bin"),
+        ("smp-server/zephyr/zephyr.signed.confirmed.bin", "signed.confirmed.bin"),
+        ("smp-server_slot1_variant/zephyr/zephyr.signed.bin", "slot1.signed.bin"),
+    )
 
 
 def test_is_serial_recovery_matches_base_and_buffer_matrix() -> None:
@@ -287,9 +336,10 @@ def test_recovery_params_none_when_disabled_or_not_recovery() -> None:
 
 def test_second_loader_for_serial_recovery_buffer_matrix() -> None:
     boot_hex = cf.Hex("BASE.hex", "mcuboot/zephyr/zephyr.hex")
-    assert cf.second_loader("serial_recovery_buf2048", "BASE", boot_hex, True) == cf.SecondLoader(
-        file="BASE.signed.bin", addr="0x20050000"
-    )
+    signed = make_outputs(has_mcuboot_hex=True, has_signed=True)
+    assert cf.second_loader(
+        "serial_recovery_buf2048", "BASE", boot_hex, signed, "ram_load"
+    ) == cf.SecondLoader(file="BASE.signed.bin", addr="0x20050000")
 
 
 def test_canonical_basename() -> None:
@@ -316,6 +366,11 @@ def test_manifest_json_sorted_and_valid() -> None:
             groups=(),
             mcuboot=False,
             serial_recovery=False,
+            mcuboot_mode=None,
+            updateable_images=None,
+            img_direct_upload=False,
+            recovery_direct_image_upload=False,
+            recovery_image_state=False,
             run=None,
             qemu_cmd=None,
         )
@@ -391,7 +446,9 @@ def test_process_serial_recovery_mps2_two_loader(tmp_path: Path) -> None:
                 "CONFIG_BOOT_MGMT_MCUMGR_PARAMS=y\nCONFIG_BOOT_SERIAL_MAX_RECEIVE_SIZE=1024\n"
             ),
             "smp-server/zephyr/.config": (
-                "CONFIG_MCUMGR_TRANSPORT_UART=y\nCONFIG_MCUMGR_GRP_IMG=y\n"
+                "CONFIG_MCUMGR_TRANSPORT_UART=y\n"
+                "CONFIG_MCUMGR_GRP_IMG=y\n"
+                "CONFIG_MCUBOOT_BOOTLOADER_MODE_RAM_LOAD=y\n"
             ),
             "smp-server/zephyr/zephyr.signed.bin": "x",
         },
@@ -399,6 +456,7 @@ def test_process_serial_recovery_mps2_two_loader(tmp_path: Path) -> None:
     entry = cf.process_build_dir(build_dir, "4.4.0", "05e7c6bddead", out)
     assert entry is not None
     base = "zephyr_4.4.0_smp_server_05e7c6bd_mps2_an385_serial_recovery"
+    assert entry.mcuboot_mode == "ram_load"
     assert entry.artifact == f"{base}.hex"
     assert entry.serial_recovery is True
     assert entry.mcuboot is True
@@ -440,6 +498,7 @@ def test_process_serial_recovery_buffer_matrix_mps2(tmp_path: Path) -> None:
                 "CONFIG_MCUMGR_TRANSPORT_UART=y\n"
                 "CONFIG_MCUMGR_GRP_IMG=y\n"
                 "CONFIG_MCUMGR_TRANSPORT_NETBUF_SIZE=2048\n"
+                "CONFIG_MCUBOOT_BOOTLOADER_MODE_RAM_LOAD=y\n"
             ),
             "smp-server/zephyr/zephyr.signed.bin": "x",
         },
@@ -477,6 +536,7 @@ def test_process_serial_recovery_raw_mps2(tmp_path: Path) -> None:
                 "CONFIG_UART_MCUMGR_RAW_PROTOCOL=y\n"
                 "CONFIG_MCUMGR_TRANSPORT_RAW_UART=y\n"
                 "CONFIG_MCUMGR_GRP_IMG=y\n"
+                "CONFIG_MCUBOOT_BOOTLOADER_MODE_RAM_LOAD=y\n"
             ),
             "smp-server/zephyr/zephyr.signed.bin": "x",
         },
@@ -493,6 +553,104 @@ def test_process_serial_recovery_raw_mps2(tmp_path: Path) -> None:
     # the client's framing, not the bootloader's buf_size).
     assert entry.recovery_buf_size == 1024
     assert entry.recovery_buf_count == 1
+
+
+def test_process_serial_recovery_revert_preloads_confirmed(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    build_dir = make_build_dir(
+        tmp_path,
+        "smp_server.fixture.serial_recovery_revert_direct_upload.mps2_an385",
+        files={
+            "mcuboot/zephyr/zephyr.hex": "x",
+            "mcuboot/zephyr/.config": (
+                "CONFIG_MCUBOOT_SERIAL_DIRECT_IMAGE_UPLOAD=y\n"
+                "CONFIG_BOOT_SERIAL_IMG_GRP_IMAGE_STATE=y\n"
+            ),
+            "smp-server/zephyr/.config": (
+                "CONFIG_MCUMGR_TRANSPORT_UART=y\n"
+                "CONFIG_MCUMGR_GRP_IMG=y\n"
+                "CONFIG_MCUMGR_GRP_IMG_DIRECT_UPLOAD=y\n"
+                "CONFIG_UPDATEABLE_IMAGE_NUMBER=1\n"
+                "CONFIG_MCUBOOT_BOOTLOADER_MODE_RAM_LOAD_WITH_REVERT=y\n"
+                "CONFIG_MCUBOOT_BOOTLOADER_MODE_HAS_NO_DOWNGRADE=y\n"
+            ),
+            "smp-server/zephyr/zephyr.signed.bin": "x",
+            "smp-server/zephyr/zephyr.signed.confirmed.bin": "x",
+        },
+    )
+    entry = cf.process_build_dir(build_dir, "4.4.0", "05e7c6bddead", out)
+    assert entry is not None
+    base = "zephyr_4.4.0_smp_server_05e7c6bd_mps2_an385_serial_recovery_revert_direct_upload"
+    assert entry.mcuboot_mode == "ram_load_with_revert"
+    assert entry.updateable_images == 1
+    assert entry.img_direct_upload is True
+    assert entry.recovery_direct_image_upload is True
+    assert entry.recovery_image_state is True
+    assert entry.qemu_cmd is not None
+    assert entry.qemu_cmd.endswith(
+        f"-device loader,file={base}.signed.confirmed.bin,addr=0x20050000"
+    )
+    assert (out / f"{base}.signed.bin").is_file()
+    assert (out / f"{base}.signed.confirmed.bin").is_file()
+
+
+def test_process_serial_recovery_swap_two_images_has_no_preload(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    build_dir = make_build_dir(
+        tmp_path,
+        "smp_server.fixture.serial_recovery_swap_2_images.mps2_an385",
+        files={
+            "mcuboot/zephyr/zephyr.hex": "x",
+            "smp-server/zephyr/.config": (
+                "CONFIG_MCUMGR_TRANSPORT_UART=y\n"
+                "CONFIG_UPDATEABLE_IMAGE_NUMBER=2\n"
+                "CONFIG_MCUBOOT_BOOTLOADER_MODE_SWAP_USING_OFFSET=y\n"
+            ),
+            "smp-server/zephyr/zephyr.signed.bin": "x",
+        },
+    )
+    entry = cf.process_build_dir(build_dir, "4.4.0", "05e7c6bddead", out)
+    assert entry is not None
+    base = "zephyr_4.4.0_smp_server_05e7c6bd_mps2_an385_serial_recovery_swap_2_images"
+    assert entry.mcuboot_mode == "swap_using_offset"
+    assert entry.updateable_images == 2
+    assert entry.img_direct_upload is False
+    assert entry.recovery_direct_image_upload is False
+    assert entry.qemu_cmd is not None
+    assert entry.qemu_cmd.count("-device loader") == 1
+    assert entry.qemu_cmd.endswith(f"-serial null -monitor none -device loader,file={base}.hex")
+    assert (out / f"{base}.signed.bin").is_file()
+
+
+def test_process_direct_xip_revert_ships_slot1_variant(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    build_dir = make_build_dir(
+        tmp_path,
+        "smp_server.fixture.serial_recovery_direct_xip_revert.mps2_an385",
+        files={
+            "mcuboot/zephyr/zephyr.hex": "x",
+            "smp-server/zephyr/.config": (
+                "CONFIG_MCUMGR_TRANSPORT_UART=y\n"
+                "CONFIG_MCUBOOT_BOOTLOADER_MODE_DIRECT_XIP_WITH_REVERT=y\n"
+            ),
+            "smp-server/zephyr/zephyr.signed.bin": "slot0",
+            "smp-server/zephyr/zephyr.signed.confirmed.bin": "slot0 confirmed",
+            "smp-server_slot1_variant/zephyr/zephyr.signed.bin": "slot1",
+        },
+    )
+    entry = cf.process_build_dir(build_dir, "4.4.0", "05e7c6bddead", out)
+    assert entry is not None
+    base = "zephyr_4.4.0_smp_server_05e7c6bd_mps2_an385_serial_recovery_direct_xip_revert"
+    assert entry.mcuboot_mode == "direct_xip_with_revert"
+    assert entry.qemu_cmd is not None
+    assert entry.qemu_cmd.endswith(
+        f"-device loader,file={base}.signed.confirmed.bin,addr=0x00510000"
+    )
+    assert (out / f"{base}.slot1.signed.bin").read_text() == "slot1"
+    assert (out / f"{base}.signed.bin").read_text() == "slot0"
 
 
 def test_process_serial_recovery_mps2_elf_fallback(tmp_path: Path) -> None:

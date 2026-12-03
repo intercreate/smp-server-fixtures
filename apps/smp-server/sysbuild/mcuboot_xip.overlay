@@ -1,0 +1,109 @@
+/*
+ * MCUboot image DT for the XIP serial-recovery fixtures, swap and direct-XIP
+ * (FILE_SUFFIX="xip").
+ * Must agree with the application's memory map (mps2_an385_xip_app.overlay).
+ *
+ * Unlike the RAM_LOAD fixtures, the image slots execute in place. QEMU mirrors
+ * SSRAM1 (0x0) at 0x00400000: the sim-flash backing store (FlashSim) is SSRAM1 at
+ * 0x00100000, while flash_sim0's DT base -- hence every partition address, the
+ * app's link address and MCUboot's jump target -- is its mirror at 0x00500000.
+ * Same bytes, two addresses, so the app's NOLOAD FlashSim section does not
+ * overlap its own code.
+ *
+ *   0x00000000  64K  flash0 (SSRAM1)    -- MCUboot's own code, at the reset vector
+ *   0x00100000  2M   FlashSim (SSRAM1)  -- boot | slot0 | slot1 | storage | slot2 | slot3
+ *   0x00500000  2M   flash_sim0         -- the mirror of FlashSim
+ *   0x20000000  256K                    -- mcuboot runtime
+ *   0x203ffc00  1K   RetainedMem        -- boot mode
+ */
+/delete-node/ &sram0;
+/delete-node/ &storage_partition;
+
+/ {
+	sram0: memory@20000000 {
+		compatible = "mmio-sram";
+		reg = <0x20000000 0x00040000>;
+	};
+
+	flash_sim_region: memory@100000 {
+		compatible = "zephyr,memory-region", "mmio-sram";
+		reg = <0x00100000 0x00200000>;
+		zephyr,memory-region = "FlashSim";
+		status = "okay";
+	};
+
+	sram_retained: memory@203ffc00 {
+		compatible = "zephyr,memory-region", "mmio-sram";
+		reg = <0x203ffc00 0x00000400>;
+		ranges = <0x0 0x203ffc00 0x00000400>;
+		zephyr,memory-region = "RetainedMem";
+		status = "okay";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		retainedmem {
+			compatible = "zephyr,retained-ram";
+			status = "okay";
+			ranges;
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			boot_mode0: boot_mode@100 {
+				compatible = "zephyr,retention";
+				status = "okay";
+				reg = <0x100 0x10>;
+			};
+		};
+	};
+
+	chosen {
+		zephyr,uart-mcumgr = &uart0;
+		zephyr,console = &uart1;
+		zephyr,boot-mode = &boot_mode0;
+		zephyr,code-partition = &boot_partition;
+	};
+};
+
+/*
+ * MCUboot runs from flash0 @ 0x0; boot_partition only supplies its link offset
+ * (0), as in mcuboot_recovery.overlay. The slots are equal: Zephyr pads the
+ * confirmed image to slot1's size, and direct-XIP reads it from slot0, so a larger
+ * slot1 would put the padded trailer past slot0's end. swap-using-offset accepts
+ * equal slots at the cost of one usable sector.
+ */
+&flash_sim0 {
+	reg = <0x00500000 0x00200000>;
+	erase-block-size = <4096>;
+	write-block-size = <4>;
+
+	partitions {
+		boot_partition: partition@0 {
+			label = "mcuboot";
+			reg = <0x00000000 0x00010000>;
+		};
+		slot0_partition: partition@10000 {
+			label = "image-0";
+			reg = <0x00010000 0x00080000>;
+		};
+		slot1_partition: partition@90000 {
+			label = "image-1";
+			reg = <0x00090000 0x00080000>;
+		};
+		storage_partition: partition@110000 {
+			label = "storage";
+			reg = <0x00110000 0x00040000>;
+		};
+		slot2_partition: partition@150000 {
+			label = "image-2";
+			reg = <0x00150000 0x00058000>;
+		};
+		slot3_partition: partition@1a8000 {
+			label = "image-3";
+			reg = <0x001a8000 0x00058000>;
+		};
+	};
+};
+
+&sim_flash_controller {
+	memory-region = <&flash_sim_region>;
+};

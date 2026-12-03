@@ -31,7 +31,7 @@ jobs:
           uvx ruff check .
           uvx ruff format --check .
           uvx --with pytest mypy --strict \
-            collect_fixtures.py test_collect_fixtures.py \
+            collect_fixtures.py mcuboot_modes.py test_collect_fixtures.py \
             validate_release.py test_validate_release.py
           uvx pytest
 
@@ -115,10 +115,12 @@ jobs:
           name: twister-logs-${{ matrix.leg }}
           path: working_directory/twister-out/**/build.log
 
-  # Builds the `patched`-tagged fixtures (only the COBS serial recovery one today,
-  # intercreate/mcuboot#5) in isolation from the mainline build, so a module patch
-  # touches only these binaries. west patch apply must run after action-zephyr-setup
-  # (its west update resets modules to pinned revisions) and before Twister.
+  # Builds the `patched`-tagged fixtures (COBS serial recovery, intercreate/mcuboot#5;
+  # RAM_LOAD_WITH_REVERT, a backport of zephyrproject-rtos/zephyr#107960) in isolation
+  # from the mainline build, so a module patch touches only these binaries. Every
+  # patch in patches.yml applies to every patched fixture. west patch apply must run
+  # after action-zephyr-setup (its west update resets modules to pinned revisions)
+  # and before Twister.
   build-patched:
     name: Build patched fixtures (out-of-tree module patches)
     needs: check-script

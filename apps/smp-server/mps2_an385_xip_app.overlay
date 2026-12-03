@@ -1,0 +1,73 @@
+/*
+ * Application image of the mps2/an385 XIP MCUboot fixtures. Must agree with
+ * sysbuild/mcuboot_xip.overlay: the app links into slot0 at its address in the
+ * SSRAM1 mirror (0x00510000) and runs in place there, on the same bytes as its
+ * sim-flash backing store at 0x00110000. Logging stays on uart1 and SMP on uart0,
+ * as in the RAM_LOAD fixtures.
+ */
+/delete-node/ &sram0;
+
+/ {
+	sram0: memory@20000000 {
+		compatible = "mmio-sram";
+		reg = <0x20000000 0x003ffc00>;
+	};
+
+	flash_sim_region: memory@100000 {
+		compatible = "zephyr,memory-region", "mmio-sram";
+		reg = <0x00100000 0x00200000>;
+		zephyr,memory-region = "FlashSim";
+		status = "okay";
+	};
+
+	sram_retained: memory@203ffc00 {
+		compatible = "zephyr,memory-region", "mmio-sram";
+		reg = <0x203ffc00 0x00000400>;
+		ranges = <0x0 0x203ffc00 0x00000400>;
+		zephyr,memory-region = "RetainedMem";
+		status = "okay";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		retainedmem {
+			compatible = "zephyr,retained-ram";
+			status = "okay";
+			ranges;
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			boot_mode0: boot_mode@100 {
+				compatible = "zephyr,retention";
+				status = "okay";
+				reg = <0x100 0x10>;
+			};
+		};
+	};
+
+	chosen {
+		zephyr,flash = &flash_sim0;
+		zephyr,code-partition = &slot0_partition;
+		zephyr,uart-mcumgr = &uart0;
+		zephyr,console = &uart1;
+		zephyr,boot-mode = &boot_mode0;
+	};
+};
+
+&flash_sim0 {
+	reg = <0x00500000 0x00200000>;
+
+	partitions {
+		slot2_partition: partition@150000 {
+			label = "image-2";
+			reg = <0x00150000 0x00058000>;
+		};
+		slot3_partition: partition@1a8000 {
+			label = "image-3";
+			reg = <0x001a8000 0x00058000>;
+		};
+	};
+};
+
+&sim_flash_controller {
+	memory-region = <&flash_sim_region>;
+};

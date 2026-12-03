@@ -511,6 +511,68 @@ tests:
       - *mps2_doitall_raw_protocol
       - mcuboot_CONFIG_BOOT_SERIAL_RAW_PROTOCOL_COBS=y
 
+  # Test-mark / revert: the do-it-all image in RAM_LOAD_WITH_REVERT. MCUboot boots
+  # the highest-version slot only if its trailer is marked: an unmarked upload is
+  # erased as faulty, and a test-marked one boots once, then is erased unless
+  # confirmed (intercreate/smpmgr#116). Recovery uploads to the slot the `image`
+  # field names (2 = secondary; DIRECT_IMAGE_UPLOAD) and lists and writes image
+  # state (IMAGE_STATE), so it can stage an A/B update like the app. The preload is
+  # the padded, confirmed image (an unmarked one would be erased at first boot);
+  # `patched` carries zephyrproject-rtos/zephyr#107960, without which the app always
+  # reports slot 0 as active.
+  smp_server.fixture.serial_recovery_revert.mps2_an385:
+    sysbuild: true
+    tags: [smp_server, fixture, patched]
+    platform_allow: [mps2/an385]
+    integration_platforms: [mps2/an385]
+    extra_args:
+      - *mps2_doitall_suffix
+      - &mps2_revert_conf >-
+        EXTRA_CONF_FILE="serial.conf;
+        grp_os.conf;
+        grp_fs.conf;
+        grp_shell.conf;
+        grp_stat.conf;
+        grp_settings.conf;
+        grp_enum.conf;
+        grp_zbasic.conf;
+        grp_img.conf;
+        ramload.conf;
+        revert.conf"
+      - *mps2_doitall_overlay
+      - *mps2_doitall_mcuboot
+      - SB_CONFIG_MCUBOOT_MODE_RAM_LOAD_WITH_REVERT=y
+      - *mps2_doitall_unsigned
+      - *mps2_doitall_hex
+      - *mps2_doitall_log
+      - *mps2_doitall_mcuboot_log
+      - *mps2_doitall_mcuboot_dbg
+      - &mps2_recovery_direct mcuboot_CONFIG_MCUBOOT_SERIAL_DIRECT_IMAGE_UPLOAD=y
+      - &mps2_recovery_state mcuboot_CONFIG_BOOT_SERIAL_IMG_GRP_IMAGE_STATE=y
+
+  # serial_recovery_revert, but the app's upload `image` field is also a slot + 1
+  # (CONFIG_MCUMGR_GRP_IMG_DIRECT_UPLOAD), as recovery's is: 1 = slot 0, 2 = slot 1,
+  # 0 = any unused, non-active slot (intercreate/smpmgr#3).
+  smp_server.fixture.serial_recovery_revert_direct_upload.mps2_an385:
+    sysbuild: true
+    tags: [smp_server, fixture, patched]
+    platform_allow: [mps2/an385]
+    integration_platforms: [mps2/an385]
+    extra_args:
+      - *mps2_doitall_suffix
+      - *mps2_revert_conf
+      - *mps2_doitall_overlay
+      - *mps2_doitall_mcuboot
+      - SB_CONFIG_MCUBOOT_MODE_RAM_LOAD_WITH_REVERT=y
+      - *mps2_doitall_unsigned
+      - *mps2_doitall_hex
+      - *mps2_doitall_log
+      - *mps2_doitall_mcuboot_log
+      - *mps2_doitall_mcuboot_dbg
+      - *mps2_recovery_direct
+      - *mps2_recovery_state
+      - CONFIG_MCUMGR_GRP_IMG_DIRECT_UPLOAD=y
+
   # mps2/an385 buffer-size matrix on the do-it-all RAM_LOAD image: the same
   # every-group-incl-img recovery fixture above, swept across
   # CONFIG_MCUMGR_TRANSPORT_NETBUF_SIZE. mps2's UART paces the link (no PTY-burst
@@ -592,3 +654,100 @@ tests:
       - *mps2_doitall_mcuboot_log
       - *mps2_doitall_mcuboot_dbg
       - CONFIG_MCUMGR_TRANSPORT_NETBUF_SIZE=2048
+
+  # ---------------------------------------------------------------------------
+  # Execute-in-place MCUboot on mps2/an385. The sim-flash backing store lives in
+  # SSRAM1 and the slots are linked at its mirror (sysbuild/mcuboot_xip.overlay),
+  # so MCUboot can swap or direct-XIP like on a real MCU instead of RAM-loading.
+  # ---------------------------------------------------------------------------
+
+  # Swap-mode serial recovery (#13 row 3): MCUboot's default SWAP_USING_OFFSET,
+  # with recovery that uploads to the slot `image` names and writes image state.
+  # Nothing is preloaded -- QEMU's loader re-copies a preload on every reset, which
+  # would undo a swap -- so the device boots into recovery and the client installs
+  # the app with a default (image 0) upload to the primary. From then on uploads,
+  # swaps, reverts and confirms persist across resets.
+  smp_server.fixture.serial_recovery_swap.mps2_an385:
+    sysbuild: true
+    platform_allow: [mps2/an385]
+    integration_platforms: [mps2/an385]
+    extra_args:
+      - &mps2_xip_suffix FILE_SUFFIX="xip"
+      - &mps2_xip_conf >-
+        EXTRA_CONF_FILE="serial.conf;
+        grp_os.conf;
+        grp_fs.conf;
+        grp_shell.conf;
+        grp_stat.conf;
+        grp_settings.conf;
+        grp_enum.conf;
+        grp_zbasic.conf;
+        grp_img.conf;
+        xip.conf"
+      - &mps2_xip_overlay EXTRA_DTC_OVERLAY_FILE="mps2_an385_xip_app.overlay"
+      - *mps2_doitall_mcuboot
+      - *mps2_doitall_unsigned
+      - *mps2_doitall_hex
+      - *mps2_doitall_log
+      - *mps2_doitall_mcuboot_log
+      - *mps2_doitall_mcuboot_dbg
+
+  # serial_recovery_swap with two updateable images (#13 row 4): image 1 swaps
+  # between slot2 and slot3, and the app's upload `image` field is an image index
+  # (intercreate/smpmgr#3). MCUboot boots only when both primaries hold a valid
+  # image, so the client installs image 0 with a recovery `image` 0 upload and
+  # image 1 with a recovery `image` 3 (slot2) upload before the first reset.
+  # Zephyr's default policy denies confirming image 1, which is not the running
+  # image (IMG_MGMT_ERR_IMAGE_CONFIRMATION_DENIED), so a test-marked image 1 is
+  # swapped in at one reset and reverted at the next.
+  smp_server.fixture.serial_recovery_swap_2_images.mps2_an385:
+    sysbuild: true
+    platform_allow: [mps2/an385]
+    integration_platforms: [mps2/an385]
+    extra_args:
+      - *mps2_xip_suffix
+      - *mps2_xip_conf
+      - *mps2_xip_overlay
+      - *mps2_doitall_mcuboot
+      - *mps2_doitall_unsigned
+      - *mps2_doitall_hex
+      - *mps2_doitall_log
+      - *mps2_doitall_mcuboot_log
+      - *mps2_doitall_mcuboot_dbg
+      - CONFIG_UPDATEABLE_IMAGE_NUMBER=2
+      - mcuboot_CONFIG_UPDATEABLE_IMAGE_NUMBER=2
+
+  # Direct-XIP with revert (#13 row 5, intercreate/smpmgr#116's board mode): MCUboot
+  # runs the highest-version marked image in place from either slot, so every image
+  # is linked for one slot. Sysbuild's slot1-partition variant builds the slot-1
+  # image (smp-server_slot1_variant); the app's next upload goes to the slot it is
+  # not running from, so the client picks the payload linked for that slot. slot 0
+  # is preloaded with the padded, confirmed image (an unmarked one would be erased);
+  # recovery's state write only ever marks the secondary, so it could not mark an
+  # image installed into slot 0. Writes to slot 1 persist across resets.
+  smp_server.fixture.serial_recovery_direct_xip_revert.mps2_an385:
+    sysbuild: true
+    platform_allow: [mps2/an385]
+    integration_platforms: [mps2/an385]
+    extra_args:
+      - *mps2_xip_suffix
+      - >-
+        EXTRA_CONF_FILE="serial.conf;
+        grp_os.conf;
+        grp_fs.conf;
+        grp_shell.conf;
+        grp_stat.conf;
+        grp_settings.conf;
+        grp_enum.conf;
+        grp_zbasic.conf;
+        grp_img.conf;
+        xip.conf;
+        revert.conf"
+      - *mps2_xip_overlay
+      - *mps2_doitall_mcuboot
+      - SB_CONFIG_MCUBOOT_MODE_DIRECT_XIP_WITH_REVERT=y
+      - *mps2_doitall_unsigned
+      - *mps2_doitall_hex
+      - *mps2_doitall_log
+      - *mps2_doitall_mcuboot_log
+      - *mps2_doitall_mcuboot_dbg

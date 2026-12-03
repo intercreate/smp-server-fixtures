@@ -22,14 +22,18 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Final, Literal, NamedTuple, Self, assert_never
 
+from mcuboot_modes import McubootMode, mcuboot_mode, slot0_preload
+
 FIXTURE_PREFIX: Final = "smp_server.fixture."
 SIGNED_REL: Final = "smp-server/zephyr/zephyr.signed.bin"
+SIGNED_CONFIRMED_REL: Final = "smp-server/zephyr/zephyr.signed.confirmed.bin"
+SLOT1_SIGNED_REL: Final = "smp-server_slot1_variant/zephyr/zephyr.signed.bin"
+SIGNED_SUFFIX: Final = "signed.bin"
+SIGNED_CONFIRMED_SUFFIX: Final = "signed.confirmed.bin"
+SLOT1_SIGNED_SUFFIX: Final = "slot1.signed.bin"
 MCUBOOT_HEX_REL: Final = "mcuboot/zephyr/zephyr.hex"
 MCUBOOT_ELF_REL: Final = "mcuboot/zephyr/zephyr.elf"
 SERIAL_RECOVERY_CONFIG: Final = "serial_recovery"
-# slot0 mock_flash physical SRAM address for the mps2/an385 serial_recovery map:
-# FlashSim @ 0x20040000 + slot0 flash offset 0x10000.
-SLOT0_MOCK_FLASH_ADDR: Final = "0x20050000"
 # MCUboot's serial-recovery params command reassembles one command at a time, so it
 # always reports buf_count = 1 (boot_serial.c::bs_mcumgr_params); not a Kconfig.
 RECOVERY_BUF_COUNT: Final = 1
@@ -107,6 +111,8 @@ class BuildOutputs(NamedTuple):
     has_mcuboot_hex: bool
     has_mcuboot_elf: bool
     has_signed: bool
+    has_signed_confirmed: bool
+    has_slot1_signed: bool
 
 
 class QemuMachine(NamedTuple):
@@ -129,6 +135,11 @@ class ManifestEntry(NamedTuple):
     groups: tuple[Group, ...]
     mcuboot: bool
     serial_recovery: bool
+    mcuboot_mode: McubootMode | None
+    updateable_images: int | None
+    img_direct_upload: bool
+    recovery_direct_image_upload: bool
+    recovery_image_state: bool
     run: str | None
     qemu_cmd: str | None
 
@@ -264,8 +275,25 @@ def is_mcuboot(config: str, artifact: Artifact) -> bool:
     return isinstance(artifact, MergedHex) or is_serial_recovery(config)
 
 
+def payloads(outputs: BuildOutputs) -> tuple[tuple[str, str], ...]:
+    """``(source in the build dir, canonical suffix)`` of each app payload built."""
+    return tuple(
+        (src, suffix)
+        for built, src, suffix in (
+            (outputs.has_signed, SIGNED_REL, SIGNED_SUFFIX),
+            (outputs.has_signed_confirmed, SIGNED_CONFIRMED_REL, SIGNED_CONFIRMED_SUFFIX),
+            (outputs.has_slot1_signed, SLOT1_SIGNED_REL, SLOT1_SIGNED_SUFFIX),
+        )
+        if built
+    )
+
+
 def second_loader(
-    config: str, base: str, artifact: Artifact, has_signed: bool
+    config: str,
+    base: str,
+    artifact: Artifact,
+    outputs: BuildOutputs,
+    mode: McubootMode | None,
 ) -> SecondLoader | None:
     """The serial-recovery app payload, or ``None`` for single-loader fixtures.
 
@@ -276,18 +304,23 @@ def second_loader(
 
     >>> boot_hex = Hex("BASE.hex", MCUBOOT_HEX_REL)
     >>> boot_elf = Elf("BASE.elf", MCUBOOT_ELF_REL)
-    >>> second_loader("serial_recovery", "BASE", boot_hex, True)
+    >>> signed = BuildOutputs(False, (), False, False, True, False, True, False, False)
+    >>> second_loader("serial_recovery", "BASE", boot_hex, signed, "ram_load")
     SecondLoader(file='BASE.signed.bin', addr='0x20050000')
-    >>> second_loader("serial", "BASE", boot_hex, True) is None
+    >>> second_loader("serial", "BASE", boot_hex, signed, "ram_load") is None
     True
-    >>> second_loader("serial_recovery", "BASE", boot_elf, True) is None
+    >>> second_loader("serial_recovery", "BASE", boot_elf, signed, "ram_load") is None
     True
-    >>> second_loader("serial_recovery", "BASE", boot_hex, False) is None
+    >>> second_loader("serial_recovery", "BASE", boot_hex, signed, "ram_load_with_revert") is None
     True
     """
-    if not (is_serial_recovery(config) and has_signed and isinstance(artifact, Hex)):
+    preload = slot0_preload(mode)
+    if preload is None or not (is_serial_recovery(config) and isinstance(artifact, Hex)):
         return None
-    return SecondLoader(file=f"{base}.signed.bin", addr=SLOT0_MOCK_FLASH_ADDR)
+    suffix = SIGNED_CONFIRMED_SUFFIX if preload.confirmed else SIGNED_SUFFIX
+    if suffix not in {built for _, built in payloads(outputs)}:
+        return None
+    return SecondLoader(file=f"{base}.{suffix}", addr=preload.addr)
 
 
 def run_command(artifact: Artifact) -> str | None:
@@ -312,18 +345,20 @@ def qemu_load(artifact: Artifact) -> str:
             assert_never(artifact)
 
 
-def qemu_command(target: str, artifact: Artifact, payload: SecondLoader | None) -> str | None:
+def qemu_command(
+    target: str, artifact: Artifact, payload: SecondLoader | None, log_uart: bool
+) -> str | None:
     """The QEMU launch command, single- or (serial-recovery) two-loader.
 
-    With a ``payload`` the SMP socket keeps uart0 while uart1 (the log) is wired
-    to ``null``, then MCUboot's code-only hex loads and the signed app is dropped
-    into slot0's ``mock_flash`` backing store at ``payload.addr`` -- booting
-    straight to the app with no upload.
+    With ``log_uart`` the SMP socket keeps uart0 while uart1 (the log) is wired
+    to ``null``. With a ``payload`` MCUboot's code-only hex loads and the signed
+    app is dropped into slot0's ``mock_flash`` backing store at ``payload.addr``
+    -- booting straight to the app with no upload.
     """
     machine = QEMU_MACHINES.get(target)
     if machine is None:
         return None
-    serial = "-serial chardev:con" if payload is None else "-serial chardev:con -serial null"
+    serial = "-serial chardev:con -serial null" if log_uart else "-serial chardev:con"
     extra = "" if payload is None else f" -device loader,file={payload.file},addr={payload.addr}"
     return (
         f"qemu-system-arm -cpu {machine.cpu} -machine {machine.machine} -nographic "
@@ -400,9 +435,19 @@ def make_entry(
         groups=enabled_groups(cfg),
         mcuboot=is_mcuboot(config, artifact),
         serial_recovery=is_serial_recovery(config),
+        mcuboot_mode=mcuboot_mode(cfg.is_set),
+        updateable_images=cfg.get_int("CONFIG_UPDATEABLE_IMAGE_NUMBER"),
+        img_direct_upload=cfg.is_set("CONFIG_MCUMGR_GRP_IMG_DIRECT_UPLOAD"),
+        recovery_direct_image_upload=mcuboot_cfg.is_set(
+            "CONFIG_MCUBOOT_SERIAL_DIRECT_IMAGE_UPLOAD"
+        ),
+        recovery_image_state=mcuboot_cfg.is_set("CONFIG_BOOT_SERIAL_IMG_GRP_IMAGE_STATE"),
         run=run_command(artifact),
         qemu_cmd=qemu_command(
-            target, artifact, second_loader(config, base, artifact, outputs.has_signed)
+            target,
+            artifact,
+            second_loader(config, base, artifact, outputs, mcuboot_mode(cfg.is_set)),
+            is_serial_recovery(config),
         ),
     )
 
@@ -421,6 +466,8 @@ def gather_outputs(build_dir: Path) -> BuildOutputs:
         has_mcuboot_hex=(build_dir / MCUBOOT_HEX_REL).is_file(),
         has_mcuboot_elf=(build_dir / MCUBOOT_ELF_REL).is_file(),
         has_signed=(build_dir / SIGNED_REL).is_file(),
+        has_signed_confirmed=(build_dir / SIGNED_CONFIRMED_REL).is_file(),
+        has_slot1_signed=(build_dir / SLOT1_SIGNED_REL).is_file(),
     )
 
 
@@ -445,8 +492,8 @@ def process_build_dir(
     if artifact is None:
         return None
     shutil.copy(build_dir / artifact.src, out_dir / artifact.name)
-    if outputs.has_signed:
-        shutil.copy(build_dir / SIGNED_REL, out_dir / f"{base}.signed.bin")
+    for src, suffix in payloads(outputs):
+        shutil.copy(build_dir / src, out_dir / f"{base}.{suffix}")
     return make_entry(
         config,
         target,

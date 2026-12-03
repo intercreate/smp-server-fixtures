@@ -10,3 +10,12 @@ patches:
   path: boot-boot-serial-add-COBS-framing-for-raw-serial-recovery.patch
   sha256sum: a2a60b134fabb07417a330cb77ec6a756c8a4927fbbbd9797b13670168468bd7
   upstreamable: true
+- author: Hidden
+  date: '2026-04-26'
+  email: hidden@github.com
+  merge-pr: https://github.com/zephyrproject-rtos/zephyr/pull/107960
+  merge-status: true
+  module: zephyr
+  path: mcumgr-image-management-ram-load-with-revert.patch
+  sha256sum: 2e904f44d2105813b98e0b28270361e129cc5c2f59d4807d24439a5e7f12620b
+  upstreamable: true

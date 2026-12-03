@@ -115,6 +115,30 @@ def test_validate_accepts_sound_release() -> None:
     assert vr.validate(files_for(entries, extra_payloads=extra), entries, SHA) == []
 
 
+def test_validate_accepts_revert_and_slot1_payloads() -> None:
+    # A revert fixture preloads its confirmed image and ships a slot1-linked
+    # variant; neither is a primary image, and both belong to the fixture.
+    boot = asset("mps2_an385", "serial_recovery_direct_xip_revert", "hex")
+    confirmed = asset("mps2_an385", "serial_recovery_direct_xip_revert", "signed.confirmed.bin")
+    entry = vr.Entry(
+        artifact=boot,
+        run=None,
+        qemu_cmd=f"qemu ... -device loader,file={boot} -device loader,file={confirmed},addr=0x0",
+    )
+    extra = tuple(
+        asset("mps2_an385", "serial_recovery_direct_xip_revert", ext)
+        for ext in ("signed.bin", "slot1.signed.bin")
+    )
+    assert vr.validate(files_for([entry], extra_payloads=extra), [entry], SHA) == []
+
+
+def test_validate_flags_orphan_confirmed_payload() -> None:
+    entries = [native_sim_entry("serial")]
+    payload = asset("mps2_an385", "serial_recovery_revert", "signed.confirmed.bin")
+    problems = vr.validate([*files_for(entries), payload], entries, SHA)
+    assert any("payload" in p and "no matching manifest entry" in p for p in problems)
+
+
 def test_validate_flags_foreign_sha() -> None:
     # The exact issue #4 footgun: a release accumulating a second build's assets.
     entries = [native_sim_entry("serial")]
