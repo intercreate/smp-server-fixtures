@@ -29,9 +29,24 @@ ships a machine-readable [`manifest.json`](#manifest) describing every fixture.
 | **`serial_recovery_revert_direct_upload`** | mps2 | `serial_recovery_revert` with `CONFIG_MCUMGR_GRP_IMG_DIRECT_UPLOAD`: the app's upload `image` field is a slot + 1 (1 = slot 0, 2 = slot 1, 0 = any unused, non-active slot). Built by `build-patched`, as above. |
 | **`serial_recovery_swap`** | mps2 | Execute-in-place MCUboot in its default **swap** mode (swap-using-offset), with the same recovery Kconfigs as `serial_recovery_revert`. Nothing is preloaded: the device starts in serial recovery, and the client installs `.signed.bin` with a recovery `image` 0 upload. From then on, uploads, swaps, reverts and confirms persist across resets. |
 | **`serial_recovery_swap_2_images`** | mps2 | `serial_recovery_swap` with two updateable images: the app's upload `image` field is an image index, and image 1 swaps between slot2 and slot3. MCUboot boots only once both primaries hold an image, so the client installs `.signed.bin` as image 0 (recovery `image` 0) and as image 1 (recovery `image` 3). Zephyr's default policy denies confirming image 1 (`IMG_MGMT_ERR_IMAGE_CONFIRMATION_DENIED`), so a test-marked image 1 swaps in at one reset and back at the next. |
+| **`serial_recovery_swap_no_image_state`** | mps2 | `serial_recovery_swap` without `BOOT_SERIAL_IMG_GRP_IMAGE_STATE`: recovery still uploads to the slot `image` names, but lists no image flags and answers a state write with `ENOTSUP`. |
 | **`serial_recovery_direct_xip_revert`** | mps2 | Execute-in-place MCUboot in **DIRECT_XIP_WITH_REVERT**: it runs the highest-version marked image in place from either slot. An image is linked for one slot, so the release also ships `.slot1.signed.bin`, built for slot 1; the app's next upload goes to the slot it isn't running from. Slot0 is preloaded with `.signed.confirmed.bin`. |
 | **`serial`** | qemu_cortex_m0 | Merged MCUboot + signed app — exercises the img (DFU) group under emulation. |
 | **`serial`, `ble`, `serial_recovery`** | nrf52840dk | Build-only images for a hardware bench. |
+
+The mps2 MCUboot app fixtures enable `os bootloader_info`, so a client can read
+the MCUboot mode (`query=mode`) the app was built for. Zephyr has no mode value
+for RAM_LOAD, so the RAM_LOAD fixtures answer `-1`.
+
+### Zephyr pins
+
+Every fixture is built at the Zephyr pinned in [`west.yml`](west.yml). The
+fixtures tagged `zephyr_matrix` in `sample.yaml` (`serial_recovery_swap`,
+`serial_recovery_swap_2_images`, `serial_recovery_swap_no_image_state`) are also
+built at each `west-<pin>.yml` pin, so one release ships them once per pin; the
+manifest's `zephyr_version` tells them apart. Zephyr v4.5.0 carries MCUboot
+v2.5.0, whose serial recovery reports no `active` flag and refuses a test mark on
+a primary slot (`EINVAL`).
 
 The authoritative, per-release list (with each fixture's transport, buffers,
 groups, and launch command) is the [manifest](#manifest). Fixtures are defined
@@ -95,6 +110,7 @@ client can build its test registry instead of hardcoding fixture rows. Fields:
 | --- | --- |
 | `artifact` | The fixture's filename in the release. |
 | `target`, `config` | e.g. `native_sim`, `serial_buf256`. |
+| `zephyr_version` | The Zephyr the fixture was built at, as in its artifact name (e.g. `4.5.0`, or a 12-char main SHA). A `zephyr_matrix` fixture has one entry per pin. |
 | `transport` | `serial`, `serial_raw`, `shell`, `udp`, or `bt`. |
 | `ip_family` | `ipv4` / `ipv6` for UDP, else `null`. |
 | `buf_size`, `buf_count` | The **app** SMP server's `CONFIG_MCUMGR_TRANSPORT_NETBUF_*`. |
