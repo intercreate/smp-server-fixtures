@@ -14,8 +14,8 @@ SHA = "2ad0d6bf"
 VER = "4.4.0"
 
 
-def asset(target: str, config: str, ext: str, sha: str = SHA) -> str:
-    return f"zephyr_{VER}_smp_server_{sha}_{target}_{config}.{ext}"
+def asset(target: str, config: str, ext: str, sha: str = SHA, ver: str = VER) -> str:
+    return f"zephyr_{ver}_smp_server_{sha}_{target}_{config}.{ext}"
 
 
 def native_sim_entry(config: str, sha: str = SHA) -> vr.Entry:
@@ -28,9 +28,9 @@ def qemu_merged_entry(target: str, config: str, sha: str = SHA) -> vr.Entry:
     return vr.Entry(artifact=name, run=None, qemu_cmd=f"qemu ... -device loader,file={name}")
 
 
-def mps2_recovery_entry(config: str, sha: str = SHA) -> vr.Entry:
-    boot = asset("mps2_an385", config, "hex", sha)
-    payload = asset("mps2_an385", config, "signed.bin", sha)
+def mps2_recovery_entry(config: str, sha: str = SHA, ver: str = VER) -> vr.Entry:
+    boot = asset("mps2_an385", config, "hex", sha, ver)
+    payload = asset("mps2_an385", config, "signed.bin", sha, ver)
     qemu = (
         f"qemu-system-arm -cpu cortex-m3 -machine mps2-an385 ... "
         f"-device loader,file={boot} -device loader,file={payload},addr=0x20050000"
@@ -130,6 +130,14 @@ def test_validate_accepts_revert_and_slot1_payloads() -> None:
         for ext in ("signed.bin", "slot1.signed.bin")
     )
     assert vr.validate(files_for([entry], extra_payloads=extra), [entry], SHA) == []
+
+
+def test_validate_accepts_one_fixture_at_two_zephyr_pins() -> None:
+    entries = [
+        mps2_recovery_entry("serial_recovery_swap"),
+        mps2_recovery_entry("serial_recovery_swap", ver="4.5.0"),
+    ]
+    assert vr.validate(files_for(entries), entries, SHA) == []
 
 
 def test_validate_flags_orphan_confirmed_payload() -> None:

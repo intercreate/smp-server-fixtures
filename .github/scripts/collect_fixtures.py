@@ -124,6 +124,7 @@ class ManifestEntry(NamedTuple):
     artifact: str
     target: str
     config: str
+    zephyr_version: str
     transport: Transport
     ip_family: IpFamily | None
     buf_size: int | None
@@ -413,6 +414,7 @@ def recovery_params(config: str, mcuboot_cfg: Kconfig) -> tuple[int | None, int 
 def make_entry(
     config: str,
     target: str,
+    zephyr_version: str,
     base: str,
     artifact: Artifact,
     outputs: BuildOutputs,
@@ -424,6 +426,7 @@ def make_entry(
         artifact=artifact.name,
         target=target,
         config=config,
+        zephyr_version=zephyr_version,
         transport=classify_transport(cfg),
         ip_family=ip_family(cfg),
         buf_size=cfg.get_int("CONFIG_MCUMGR_TRANSPORT_NETBUF_SIZE"),
@@ -453,7 +456,7 @@ def make_entry(
 
 
 def manifest_json(entries: Sequence[ManifestEntry]) -> str:
-    ordered = sorted(entries, key=lambda entry: (entry.target, entry.config))
+    ordered = sorted(entries, key=lambda entry: (entry.target, entry.config, entry.zephyr_version))
     return json.dumps([entry._asdict() for entry in ordered], sort_keys=True, indent=2) + "\n"
 
 
@@ -497,6 +500,7 @@ def process_build_dir(
     return make_entry(
         config,
         target,
+        zephyr_version,
         base,
         artifact,
         outputs,
