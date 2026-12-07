@@ -7,7 +7,7 @@ sample:
     locally with `west twister -T apps` and fanned out across CI legs.
 common:
   build_only: true
-  tags: smp_server fixture
+  tags: [smp_server, fixture]
 tests:
   # ---------------------------------------------------------------------------
   # Base fixtures: every MCUmgr command group the target can host, default
@@ -101,7 +101,7 @@ tests:
 
   smp_server.fixture.ble.nrf52840dk:
     sysbuild: true
-    tags: smp_server fixture bluetooth
+    tags: [smp_server, fixture, bluetooth]
     platform_allow: [nrf52840dk/nrf52840]
     integration_platforms: [nrf52840dk/nrf52840]
     extra_args:
@@ -669,6 +669,7 @@ tests:
   # swaps, reverts and confirms persist across resets.
   smp_server.fixture.serial_recovery_swap.mps2_an385:
     sysbuild: true
+    tags: &mps2_matrix_tags [smp_server, fixture, zephyr_matrix]
     platform_allow: [mps2/an385]
     integration_platforms: [mps2/an385]
     extra_args:
@@ -702,6 +703,7 @@ tests:
   # swapped in at one reset and reverted at the next.
   smp_server.fixture.serial_recovery_swap_2_images.mps2_an385:
     sysbuild: true
+    tags: *mps2_matrix_tags
     platform_allow: [mps2/an385]
     integration_platforms: [mps2/an385]
     extra_args:
@@ -716,6 +718,23 @@ tests:
       - *mps2_doitall_mcuboot_dbg
       - CONFIG_UPDATEABLE_IMAGE_NUMBER=2
       - mcuboot_CONFIG_UPDATEABLE_IMAGE_NUMBER=2
+
+  smp_server.fixture.serial_recovery_swap_no_image_state.mps2_an385:
+    sysbuild: true
+    tags: *mps2_matrix_tags
+    platform_allow: [mps2/an385]
+    integration_platforms: [mps2/an385]
+    extra_args:
+      - *mps2_xip_suffix
+      - *mps2_xip_conf
+      - *mps2_xip_overlay
+      - *mps2_doitall_mcuboot
+      - *mps2_doitall_unsigned
+      - *mps2_doitall_hex
+      - *mps2_doitall_log
+      - *mps2_doitall_mcuboot_log
+      - *mps2_doitall_mcuboot_dbg
+      - mcuboot_CONFIG_BOOT_SERIAL_IMG_GRP_IMAGE_STATE=n
 
   # Direct-XIP with revert (#13 row 5, intercreate/smpmgr#116's board mode): MCUboot
   # runs the highest-version marked image in place from either slot, so every image

@@ -350,11 +350,12 @@ def test_canonical_basename() -> None:
 
 
 def test_manifest_json_sorted_and_valid() -> None:
-    def entry(target: str, config: str) -> cf.ManifestEntry:
+    def entry(target: str, config: str, zephyr_version: str = "4.4.0") -> cf.ManifestEntry:
         return cf.ManifestEntry(
-            artifact=f"{target}_{config}",
+            artifact=f"{zephyr_version}_{target}_{config}",
             target=target,
             config=config,
+            zephyr_version=zephyr_version,
             transport="serial",
             ip_family=None,
             buf_size=None,
@@ -376,13 +377,19 @@ def test_manifest_json_sorted_and_valid() -> None:
         )
 
     text = cf.manifest_json(
-        [entry("native_sim", "udp"), entry("native_sim", "serial"), entry("mps2_an385", "shell")]
+        [
+            entry("native_sim", "udp"),
+            entry("mps2_an385", "shell", "4.5.0"),
+            entry("native_sim", "serial"),
+            entry("mps2_an385", "shell"),
+        ]
     )
     data: list[dict[str, object]] = json.loads(text)
-    assert [(e["target"], e["config"]) for e in data] == [
-        ("mps2_an385", "shell"),
-        ("native_sim", "serial"),
-        ("native_sim", "udp"),
+    assert [(e["target"], e["config"], e["zephyr_version"]) for e in data] == [
+        ("mps2_an385", "shell", "4.4.0"),
+        ("mps2_an385", "shell", "4.5.0"),
+        ("native_sim", "serial", "4.4.0"),
+        ("native_sim", "udp", "4.4.0"),
     ]
     assert text.endswith("\n")
     assert list(data[0].keys()) == sorted(data[0].keys())
@@ -403,6 +410,7 @@ def test_process_native_sim_exe(tmp_path: Path) -> None:
     entry = cf.process_build_dir(build_dir, "4.4.0", "05e7c6bddead", out)
     assert entry is not None
     assert entry.artifact == "zephyr_4.4.0_smp_server_05e7c6bd_native_sim_serial.exe"
+    assert entry.zephyr_version == "4.4.0"
     assert entry.run == "./zephyr_4.4.0_smp_server_05e7c6bd_native_sim_serial.exe"
     assert entry.transport == "serial"
     assert entry.groups == ("os",)
