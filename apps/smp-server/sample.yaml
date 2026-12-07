@@ -7,7 +7,7 @@ sample:
     locally with `west twister -T apps` and fanned out across CI legs.
 common:
   build_only: true
-  tags: smp_server fixture
+  tags: [smp_server, fixture]
 tests:
   # ---------------------------------------------------------------------------
   # Base fixtures: every MCUmgr command group the target can host, default
@@ -101,7 +101,7 @@ tests:
 
   smp_server.fixture.ble.nrf52840dk:
     sysbuild: true
-    tags: smp_server fixture bluetooth
+    tags: [smp_server, fixture, bluetooth]
     platform_allow: [nrf52840dk/nrf52840]
     integration_platforms: [nrf52840dk/nrf52840]
     extra_args:
