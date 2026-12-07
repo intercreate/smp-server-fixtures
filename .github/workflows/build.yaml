@@ -175,9 +175,64 @@ jobs:
           name: twister-logs-patched
           path: working_directory/twister-out/**/build.log
 
+  build-pins:
+    name: Build zephyr_matrix fixtures at Zephyr ${{ matrix.pin }}
+    needs: check-script
+    strategy:
+      fail-fast: false
+      matrix:
+        pin: [v4.5.0]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: working_directory
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - uses: zephyrproject-rtos/action-zephyr-setup@v1
+        with:
+          app-path: working_directory
+          manifest-file-name: west-${{ matrix.pin }}.yml
+          toolchains: arm-zephyr-eabi
+          ccache-cache-key: pin-${{ matrix.pin }}
+
+      - uses: astral-sh/setup-uv@v8.1.0
+
+      - name: Build zephyr_matrix fixtures (Twister)
+        working-directory: working_directory
+        run: >-
+          west twister -T apps --build-only --inline-logs -O twister-out
+          -p mps2/an385 --tag zephyr_matrix --exclude-tag patched
+
+      - name: Collect fixtures with canonical names and a manifest
+        working-directory: working_directory
+        run: |
+          ver=$(west list zephyr --format='{revision}'); ver=${ver#v}
+          if [ "${#ver}" -ge 40 ]; then ver=${ver:0:12}; fi
+          uv run .github/scripts/collect_fixtures.py \
+            --git-sha "$GITHUB_SHA" --zephyr-version "$ver" \
+            --leg "pin-${{ matrix.pin }}" --twister-out twister-out --out-dir fixtures
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fixtures-pin-${{ matrix.pin }}
+          path: working_directory/fixtures/*
+          if-no-files-found: error
+
+      - name: Upload Twister logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: twister-logs-pin-${{ matrix.pin }}
+          path: working_directory/twister-out/**/build.log
+
   release:
     name: Publish per-commit release (newest is the repo 'latest')
-    needs: [build, build-patched]
+    needs: [build, build-patched, build-pins]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:
@@ -197,7 +252,7 @@ jobs:
       - name: Merge per-leg manifests
         working-directory: artifacts
         run: |
-          jq -s 'add | sort_by(.target,.config)' manifest-*.json > manifest.json
+          jq -s 'add | sort_by(.target,.config,.zephyr_version)' manifest-*.json > manifest.json
           rm -f manifest-*.json
 
       - name: Checksums
