@@ -10,7 +10,7 @@ manifest:
   projects:
     - name: zephyr
       remote: zephyrproject-rtos
-      revision: f33aa2bc4a430e0a330a30cde38c35aea184962a
+      revision: v4.5.0
       import:
         name-allowlist:
           - cmsis_6
@@ -22,4 +22,5 @@ manifest:
           - mbedtls
           - mcuboot
           - tf-psa-crypto
+          - tf-psa-crypto-drivers
           - zcbor

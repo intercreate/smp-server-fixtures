@@ -36,29 +36,55 @@ jobs:
           uvx pytest
 
   build:
-    name: Build ${{ matrix.leg }} fixtures
+    name: Build ${{ matrix.leg }} fixtures at Zephyr ${{ matrix.zephyr }}
     needs: check-script
     strategy:
       fail-fast: false
       matrix:
+        zephyr: [v4.4.0, v4.5.0]
+        leg: [native_sim, arm, patched]
         include:
           # Host toolchain. native_sim is 32-bit (the 64-bit PTY UART RX is
           # broken on v4.4.0), so it needs gcc-multilib.
           - leg: native_sim
             toolchains: ""
             platforms: native_sim
+            tags: --exclude-tag patched
           # Zephyr SDK ARM toolchain: the runnable QEMU fixtures (qemu_cortex_m0
           # DFU, mps2/an385 all-groups + shell + serial recovery) and the
           # build-only hardware images.
           - leg: arm
             toolchains: arm-zephyr-eabi
             platforms: qemu_cortex_m0 mps2/an385 nrf52840dk/nrf52840
+            tags: --exclude-tag patched
+          # The `patched` fixtures, built in isolation after `west patch apply`, so a
+          # module patch touches only these binaries.
+          - leg: patched
+            toolchains: arm-zephyr-eabi
+            platforms: mps2/an385
+            tags: --tag patched
+          - zephyr: v4.4.0
+            unsupported: >-
+              --exclude-tag mcuboot_raw_recovery
+              --exclude-tag img_ram_load_with_revert
+              --exclude-tag mcuboot_xip_partition_address
+          - zephyr: v4.5.0
+            unsupported: --exclude-tag mcuboot_serial_wait_for_dfu
+        exclude:
+          - zephyr: v4.4.0
+            leg: patched
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
         with:
           path: working_directory
           persist-credentials: false
+
+      - name: Pin Zephyr ${{ matrix.zephyr }}
+        working-directory: working_directory
+        run: |
+          sed -i -E 's|^(      revision: ).*|\1${{ matrix.zephyr }}|' west.yml
+          grep -q '^      revision: ${{ matrix.zephyr }}$' west.yml
 
       - name: Install 32-bit host toolchain for native_sim
         if: matrix.leg == 'native_sim'
@@ -72,20 +98,24 @@ jobs:
         with:
           app-path: working_directory
           toolchains: ${{ matrix.toolchains }}
-          ccache-cache-key: ${{ matrix.leg }}
+          ccache-cache-key: ${{ matrix.zephyr }}-${{ matrix.leg }}
 
       - uses: astral-sh/setup-uv@v8.1.0
 
-      # No patches here: `--exclude-tag patched` drops fixtures needing an
-      # out-of-tree module patch so these stay on pinned upstream revisions. The
-      # build-patched job builds them in isolation.
-      - name: Build fixtures (Twister, all configs for this leg)
+      # After action-zephyr-setup (its west update resets modules to the pinned
+      # revisions) and before Twister.
+      - name: Apply out-of-tree patches (west patch)
+        if: matrix.leg == 'patched'
+        working-directory: working_directory
+        run: west patch -l patches.yml -b patches apply
+
+      - name: Build fixtures (Twister)
         working-directory: working_directory
         run: |
           args=""
           for p in ${{ matrix.platforms }}; do args="$args -p $p"; done
           west twister -T apps --build-only --inline-logs -O twister-out $args \
-            --exclude-tag patched
+            ${{ matrix.tags }} ${{ matrix.unsupported }}
 
       - name: Collect fixtures with canonical names and a manifest
         working-directory: working_directory
@@ -93,18 +123,16 @@ jobs:
           # Canonical names + manifest are produced by a typed, unit-tested
           # script (.github/scripts/); the check-script job gates it on ruff +
           # mypy --strict + pytest. west stays here: it must run in the workspace.
-          # The zephyr label is a release tag verbatim (e.g. 4.4.0); a pinned main
-          # commit (we track a post-v4.4.0 main SHA for mcuboot#2755's raw serial
-          # recovery) is shortened to 12 chars so fixture names stay readable.
           ver=$(west list zephyr --format='{revision}'); ver=${ver#v}
           if [ "${#ver}" -ge 40 ]; then ver=${ver:0:12}; fi
           uv run .github/scripts/collect_fixtures.py \
             --git-sha "$GITHUB_SHA" --zephyr-version "$ver" \
-            --leg "${{ matrix.leg }}" --twister-out twister-out --out-dir fixtures
+            --leg "${{ matrix.zephyr }}-${{ matrix.leg }}" \
+            --twister-out twister-out --out-dir fixtures
 
       - uses: actions/upload-artifact@v7
         with:
-          name: fixtures-${{ matrix.leg }}
+          name: fixtures-${{ matrix.zephyr }}-${{ matrix.leg }}
           path: working_directory/fixtures/*
           if-no-files-found: error
 
@@ -112,127 +140,12 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: twister-logs-${{ matrix.leg }}
-          path: working_directory/twister-out/**/build.log
-
-  # Builds the `patched`-tagged fixtures (COBS serial recovery, intercreate/mcuboot#5;
-  # RAM_LOAD_WITH_REVERT, a backport of zephyrproject-rtos/zephyr#107960) in isolation
-  # from the mainline build, so a module patch touches only these binaries. Every
-  # patch in patches.yml applies to every patched fixture. west patch apply must run
-  # after action-zephyr-setup (its west update resets modules to pinned revisions)
-  # and before Twister.
-  build-patched:
-    name: Build patched fixtures (out-of-tree module patches)
-    needs: check-script
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          path: working_directory
-          persist-credentials: false
-
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
-
-      - uses: zephyrproject-rtos/action-zephyr-setup@v1
-        with:
-          app-path: working_directory
-          toolchains: arm-zephyr-eabi
-          ccache-cache-key: patched
-
-      - uses: astral-sh/setup-uv@v8.1.0
-
-      - name: Apply out-of-tree patches (west patch)
-        working-directory: working_directory
-        run: west patch -l patches.yml -b patches apply
-
-      - name: Build patched fixtures (Twister, tag=patched)
-        working-directory: working_directory
-        run: >-
-          west twister -T apps --build-only --inline-logs -O twister-out
-          -p mps2/an385 --tag patched
-
-      - name: Collect fixtures with canonical names and a manifest
-        working-directory: working_directory
-        run: |
-          ver=$(west list zephyr --format='{revision}'); ver=${ver#v}
-          if [ "${#ver}" -ge 40 ]; then ver=${ver:0:12}; fi
-          uv run .github/scripts/collect_fixtures.py \
-            --git-sha "$GITHUB_SHA" --zephyr-version "$ver" \
-            --leg patched --twister-out twister-out --out-dir fixtures
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: fixtures-patched
-          path: working_directory/fixtures/*
-          if-no-files-found: error
-
-      - name: Upload Twister logs on failure
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: twister-logs-patched
-          path: working_directory/twister-out/**/build.log
-
-  build-pins:
-    name: Build zephyr_matrix fixtures at Zephyr ${{ matrix.pin }}
-    needs: check-script
-    strategy:
-      fail-fast: false
-      matrix:
-        pin: [v4.5.0]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          path: working_directory
-          persist-credentials: false
-
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
-
-      - uses: zephyrproject-rtos/action-zephyr-setup@v1
-        with:
-          app-path: working_directory
-          manifest-file-name: west-${{ matrix.pin }}.yml
-          toolchains: arm-zephyr-eabi
-          ccache-cache-key: pin-${{ matrix.pin }}
-
-      - uses: astral-sh/setup-uv@v8.1.0
-
-      - name: Build zephyr_matrix fixtures (Twister)
-        working-directory: working_directory
-        run: >-
-          west twister -T apps --build-only --inline-logs -O twister-out
-          -p mps2/an385 --tag zephyr_matrix --exclude-tag patched
-
-      - name: Collect fixtures with canonical names and a manifest
-        working-directory: working_directory
-        run: |
-          ver=$(west list zephyr --format='{revision}'); ver=${ver#v}
-          if [ "${#ver}" -ge 40 ]; then ver=${ver:0:12}; fi
-          uv run .github/scripts/collect_fixtures.py \
-            --git-sha "$GITHUB_SHA" --zephyr-version "$ver" \
-            --leg "pin-${{ matrix.pin }}" --twister-out twister-out --out-dir fixtures
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: fixtures-pin-${{ matrix.pin }}
-          path: working_directory/fixtures/*
-          if-no-files-found: error
-
-      - name: Upload Twister logs on failure
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: twister-logs-pin-${{ matrix.pin }}
+          name: twister-logs-${{ matrix.zephyr }}-${{ matrix.leg }}
           path: working_directory/twister-out/**/build.log
 
   release:
     name: Publish per-commit release (newest is the repo 'latest')
-    needs: [build, build-patched, build-pins]
+    needs: build
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:

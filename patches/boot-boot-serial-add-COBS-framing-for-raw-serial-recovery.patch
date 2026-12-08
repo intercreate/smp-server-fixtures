@@ -1,4 +1,4 @@
-From e874fa4b51141af7fc7cb15a9921d3a68bdc77de Mon Sep 17 00:00:00 2001
+From c64e71f6e39827f93fc56e0f35acdc3d5e8f6247 Mon Sep 17 00:00:00 2001
 From: JP Hutchins <jp@intercreate.io>
 Date: Wed, 24 Jun 2026 14:03:03 -0700
 Subject: [PATCH] boot: boot_serial: add COBS framing for raw serial recovery
@@ -49,15 +49,15 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
  boot/zephyr/CMakeLists.txt                    |   4 +
  boot/zephyr/Kconfig.serial_recovery           |  38 +++++-
  .../include/mcuboot_config/mcuboot_config.h   |   4 +
- boot/zephyr/sample.yaml                       |   6 +
  boot/zephyr/serial_recovery_raw_cobs.conf     |   5 +
+ boot/zephyr/tests.yaml                        |   3 +
  boot/zephyr/tests/cobs/CMakeLists.txt         |  17 +++
  boot/zephyr/tests/cobs/prj.conf               |   1 +
  boot/zephyr/tests/cobs/src/main.c             | 112 ++++++++++++++++++
  boot/zephyr/tests/cobs/testcase.yaml          |   6 +
  .../serial-recovery-raw-cobs.md               |  20 ++++
  docs/serial_recovery.md                       |  31 +++++
- 14 files changed, 475 insertions(+), 6 deletions(-)
+ 14 files changed, 472 insertions(+), 6 deletions(-)
  create mode 100644 boot/boot_serial/src/cobs.c
  create mode 100644 boot/boot_serial/src/cobs.h
  create mode 100644 boot/zephyr/serial_recovery_raw_cobs.conf
@@ -68,7 +68,7 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
  create mode 100644 docs/release-notes.d/serial-recovery-raw-cobs.md
 
 diff --git a/boot/boot_serial/src/boot_serial.c b/boot/boot_serial/src/boot_serial.c
-index c89bb478b7..893c57c9a3 100644
+index b5aaa27b..1e2d7ce5 100644
 --- a/boot/boot_serial/src/boot_serial.c
 +++ b/boot/boot_serial/src/boot_serial.c
 @@ -66,6 +66,7 @@
@@ -79,7 +79,7 @@ index c89bb478b7..893c57c9a3 100644
  #include "mcuboot_config/mcuboot_config.h"
  #include "../src/bootutil_priv.h"
  
-@@ -160,7 +161,18 @@ BOOT_LOG_MODULE_DECLARE(mcuboot);
+@@ -166,7 +167,18 @@ BOOT_LOG_MODULE_DECLARE(mcuboot);
  #define SWAP_USING_OFFSET_SECTOR_UPDATE_BEGIN 1
  #define BOOT_DIRECT_UPLOAD_SECONDARY_SLOT_ID_REMAINDER 0
  
@@ -98,7 +98,7 @@ index c89bb478b7..893c57c9a3 100644
  #ifndef MCUBOOT_SERIAL_RAW_PROTOCOL
  static char dec_buf[MCUBOOT_SERIAL_MAX_RECEIVE_SIZE + 1];
  #endif
-@@ -1431,8 +1443,28 @@ boot_serial_output(void)
+@@ -1718,8 +1730,28 @@ boot_serial_output(void)
      bs_hdr->nh_group = htons(bs_hdr->nh_group);
  
  #ifdef MCUBOOT_SERIAL_RAW_PROTOCOL
@@ -127,7 +127,7 @@ index c89bb478b7..893c57c9a3 100644
  #else
  #ifdef __ZEPHYR__
      crc =  crc16_itu_t(CRC16_INITIAL_CRC, (uint8_t *)bs_hdr, sizeof(*bs_hdr));
-@@ -1551,7 +1583,7 @@ boot_serial_in_dec(char *in, int inlen, char *out, int *out_off, int maxout)
+@@ -1844,7 +1876,7 @@ boot_serial_in_dec(char *in, int inlen, char *out, int *out_off, int maxout)
  }
  #endif /* !MCUBOOT_SERIAL_RAW_PROTOCOL */
  
@@ -136,7 +136,7 @@ index c89bb478b7..893c57c9a3 100644
  /* Dispatch every complete raw SMP packet at the front of "buf" (length from the
   * SMP header, capacity "max_input") via boot_serial_input(), keeping any
   * trailing bytes; returns the count of unconsumed bytes left in "buf".
-@@ -1591,7 +1623,58 @@ boot_serial_input_raw(char *buf, int len, int max_input)
+@@ -1884,7 +1916,58 @@ boot_serial_input_raw(char *buf, int len, int max_input)
  
      return len;
  }
@@ -196,7 +196,7 @@ index c89bb478b7..893c57c9a3 100644
  
  /*
   * Task which waits reading console, expecting to get image over
-@@ -1617,7 +1700,11 @@ boot_serial_read_console(const struct boot_uart_funcs *f,int timeout_in_ms)
+@@ -1917,7 +2000,11 @@ boot_serial_read_console(const struct boot_uart_funcs *f,int timeout_in_ms)
  #endif
  
      boot_uf = f;
@@ -208,7 +208,7 @@ index c89bb478b7..893c57c9a3 100644
  
      off = 0;
      while (timeout_in_ms > 0 || bs_entry) {
-@@ -1653,6 +1740,19 @@ boot_serial_read_console(const struct boot_uart_funcs *f,int timeout_in_ms)
+@@ -1950,6 +2037,19 @@ boot_serial_read_console(const struct boot_uart_funcs *f,int timeout_in_ms)
          }
          off += rc;
  #ifdef MCUBOOT_SERIAL_RAW_PROTOCOL
@@ -228,7 +228,7 @@ index c89bb478b7..893c57c9a3 100644
          /*
           * Raw protocol: bytes are accumulated until one or more full SMP
           * packets have been received; a single read may carry several complete
-@@ -1667,6 +1767,7 @@ boot_serial_read_console(const struct boot_uart_funcs *f,int timeout_in_ms)
+@@ -1964,6 +2064,7 @@ boot_serial_read_console(const struct boot_uart_funcs *f,int timeout_in_ms)
          raw_input_start = os_uptime_get_ms_32();
  #endif
          off = boot_serial_input_raw(in_buf, off, max_input);
@@ -238,7 +238,7 @@ index c89bb478b7..893c57c9a3 100644
              if (off == max_input) {
 diff --git a/boot/boot_serial/src/cobs.c b/boot/boot_serial/src/cobs.c
 new file mode 100644
-index 0000000000..818fd6dd08
+index 00000000..818fd6dd
 --- /dev/null
 +++ b/boot/boot_serial/src/cobs.c
 @@ -0,0 +1,74 @@
@@ -318,7 +318,7 @@ index 0000000000..818fd6dd08
 +}
 diff --git a/boot/boot_serial/src/cobs.h b/boot/boot_serial/src/cobs.h
 new file mode 100644
-index 0000000000..ca8081c174
+index 00000000..ca8081c1
 --- /dev/null
 +++ b/boot/boot_serial/src/cobs.h
 @@ -0,0 +1,58 @@
@@ -381,10 +381,10 @@ index 0000000000..ca8081c174
 +
 +#endif /* H_COBS_ */
 diff --git a/boot/zephyr/CMakeLists.txt b/boot/zephyr/CMakeLists.txt
-index 39a848a356..cac40a6dc9 100644
+index fe1bc65e..3b4eaeef 100644
 --- a/boot/zephyr/CMakeLists.txt
 +++ b/boot/zephyr/CMakeLists.txt
-@@ -307,6 +307,10 @@ if(CONFIG_MCUBOOT_SERIAL)
+@@ -309,6 +309,10 @@ if(CONFIG_MCUBOOT_SERIAL)
      ${BOOT_DIR}/boot_serial/src/zcbor_bulk.c
    )
  
@@ -396,10 +396,10 @@ index 39a848a356..cac40a6dc9 100644
      ${BOOT_DIR}/bootutil/include
      ${BOOT_DIR}/boot_serial/include
 diff --git a/boot/zephyr/Kconfig.serial_recovery b/boot/zephyr/Kconfig.serial_recovery
-index 45d05f4a40..caef1685a6 100644
+index 96751943..321528bc 100644
 --- a/boot/zephyr/Kconfig.serial_recovery
 +++ b/boot/zephyr/Kconfig.serial_recovery
-@@ -58,10 +58,26 @@ config BOOT_SERIAL_RAW_PROTOCOL
+@@ -106,10 +106,26 @@ config BOOT_SERIAL_RAW_PROTOCOL
  	  length field of the SMP header. The SMP client must be configured
  	  to use a matching raw transport.
  
@@ -429,7 +429,7 @@ index 45d05f4a40..caef1685a6 100644
  	help
  	  Discard a partially received raw SMP packet after a period without new
  	  data, so that a stalled or malformed transfer cannot permanently wedge
-@@ -69,7 +85,21 @@ config BOOT_SERIAL_RAW_PROTOCOL_INPUT_TIMEOUT
+@@ -117,7 +133,21 @@ config BOOT_SERIAL_RAW_PROTOCOL_INPUT_TIMEOUT
  	  no CRC or framing to detect a truncated packet, so there is otherwise no
  	  way to resynchronise the input stream. This mirrors Zephyr's
  	  MCUMGR_TRANSPORT_RAW_UART_INPUT_TIMEOUT (zephyrproject-rtos/zephyr#101821)
@@ -453,10 +453,10 @@ index 45d05f4a40..caef1685a6 100644
  config BOOT_SERIAL_RAW_PROTOCOL_INPUT_TIMEOUT_MS
  	int "Raw protocol input expiration timeout (ms)"
 diff --git a/boot/zephyr/include/mcuboot_config/mcuboot_config.h b/boot/zephyr/include/mcuboot_config/mcuboot_config.h
-index 66a0220b04..4e0a77f7ff 100644
+index 8edf57c0..ca047459 100644
 --- a/boot/zephyr/include/mcuboot_config/mcuboot_config.h
 +++ b/boot/zephyr/include/mcuboot_config/mcuboot_config.h
-@@ -362,6 +362,10 @@
+@@ -376,6 +376,10 @@
          CONFIG_BOOT_SERIAL_RAW_PROTOCOL_INPUT_TIMEOUT_MS
  #endif
  
@@ -467,26 +467,9 @@ index 66a0220b04..4e0a77f7ff 100644
  #ifdef CONFIG_MCUBOOT_SERIAL
  #define MCUBOOT_SERIAL_RECOVERY
  #endif
-diff --git a/boot/zephyr/sample.yaml b/boot/zephyr/sample.yaml
-index 5b418e9e3c..e61beaaf21 100644
---- a/boot/zephyr/sample.yaml
-+++ b/boot/zephyr/sample.yaml
-@@ -53,6 +53,12 @@ tests:
-     integration_platforms:
-       - nrf52840dk/nrf52840
-     tags: bootloader_mcuboot
-+  sample.bootloader.mcuboot.serial_recovery_raw_cobs:
-+    extra_args: EXTRA_CONF_FILE=serial_recovery_raw_cobs.conf
-+    platform_allow:  nrf52840dk/nrf52840
-+    integration_platforms:
-+      - nrf52840dk/nrf52840
-+    tags: bootloader_mcuboot
-   sample.bootloader.mcuboot.serial_recovery_all_options:
-     extra_args: EXTRA_CONF_FILE=serial_recovery.conf
-     extra_configs:
 diff --git a/boot/zephyr/serial_recovery_raw_cobs.conf b/boot/zephyr/serial_recovery_raw_cobs.conf
 new file mode 100644
-index 0000000000..9c975b4f22
+index 00000000..9c975b4f
 --- /dev/null
 +++ b/boot/zephyr/serial_recovery_raw_cobs.conf
 @@ -0,0 +1,5 @@
@@ -495,9 +478,23 @@ index 0000000000..9c975b4f22
 +CONFIG_BOOT_SERIAL_RAW_PROTOCOL=y
 +CONFIG_BOOT_SERIAL_RAW_PROTOCOL_COBS=y
 +CONFIG_UART_CONSOLE=n
+diff --git a/boot/zephyr/tests.yaml b/boot/zephyr/tests.yaml
+index be7dd21a..c6445418 100644
+--- a/boot/zephyr/tests.yaml
++++ b/boot/zephyr/tests.yaml
+@@ -49,6 +49,9 @@ tests:
+   sample.bootloader.mcuboot.serial_recovery_raw:
+     extra_args:
+       - EXTRA_CONF_FILE="serial_recovery_raw.conf"
++  sample.bootloader.mcuboot.serial_recovery_raw_cobs:
++    extra_args:
++      - EXTRA_CONF_FILE="serial_recovery_raw_cobs.conf"
+   sample.bootloader.mcuboot.serial_recovery_all_options:
+     extra_args:
+       - EXTRA_CONF_FILE="serial_recovery.conf"
 diff --git a/boot/zephyr/tests/cobs/CMakeLists.txt b/boot/zephyr/tests/cobs/CMakeLists.txt
 new file mode 100644
-index 0000000000..5d0d3ee87c
+index 00000000..5d0d3ee8
 --- /dev/null
 +++ b/boot/zephyr/tests/cobs/CMakeLists.txt
 @@ -0,0 +1,17 @@
@@ -520,14 +517,14 @@ index 0000000000..5d0d3ee87c
 +target_include_directories(app PRIVATE ${BOOT_SERIAL_SRC_DIR})
 diff --git a/boot/zephyr/tests/cobs/prj.conf b/boot/zephyr/tests/cobs/prj.conf
 new file mode 100644
-index 0000000000..9467c29268
+index 00000000..9467c292
 --- /dev/null
 +++ b/boot/zephyr/tests/cobs/prj.conf
 @@ -0,0 +1 @@
 +CONFIG_ZTEST=y
 diff --git a/boot/zephyr/tests/cobs/src/main.c b/boot/zephyr/tests/cobs/src/main.c
 new file mode 100644
-index 0000000000..c0c2392539
+index 00000000..c0c23925
 --- /dev/null
 +++ b/boot/zephyr/tests/cobs/src/main.c
 @@ -0,0 +1,112 @@
@@ -645,7 +642,7 @@ index 0000000000..c0c2392539
 +}
 diff --git a/boot/zephyr/tests/cobs/testcase.yaml b/boot/zephyr/tests/cobs/testcase.yaml
 new file mode 100644
-index 0000000000..1dc192aebe
+index 00000000..1dc192ae
 --- /dev/null
 +++ b/boot/zephyr/tests/cobs/testcase.yaml
 @@ -0,0 +1,6 @@
@@ -657,7 +654,7 @@ index 0000000000..1dc192aebe
 +    tags: bootloader_mcuboot
 diff --git a/docs/release-notes.d/serial-recovery-raw-cobs.md b/docs/release-notes.d/serial-recovery-raw-cobs.md
 new file mode 100644
-index 0000000000..edd9ec53a8
+index 00000000..edd9ec53
 --- /dev/null
 +++ b/docs/release-notes.d/serial-recovery-raw-cobs.md
 @@ -0,0 +1,20 @@
@@ -682,7 +679,7 @@ index 0000000000..edd9ec53a8
 +  that leave the timeout at its default, or set it `=y`, are
 +  unaffected.
 diff --git a/docs/serial_recovery.md b/docs/serial_recovery.md
-index 6e842fb876..fee31e7ee4 100644
+index 6e842fb8..fee31e7e 100644
 --- a/docs/serial_recovery.md
 +++ b/docs/serial_recovery.md
 @@ -74,6 +74,37 @@ consumed faster than with the console encoding. If a link can deliver data
@@ -723,3 +720,6 @@ index 6e842fb876..fee31e7ee4 100644
  ## Image uploading
  
  Uploading an image is targeted to the primary slot by default.
+-- 
+2.43.0
+
