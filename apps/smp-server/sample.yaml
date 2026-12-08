@@ -406,9 +406,6 @@ tests:
       - mcuboot_CONFIG_BOOT_SERIAL_WAIT_FOR_DFU=y
       - mcuboot_CONFIG_BOOT_SERIAL_WAIT_FOR_DFU_TIMEOUT=600000
       - mcuboot_CONFIG_UART_CONSOLE=n
-      # Recovery advertises MCUmgr params for buffer negotiation (see
-      # sysbuild/mcuboot_recovery.conf, which carries this for the mps2 fixtures).
-      - mcuboot_CONFIG_BOOT_MGMT_MCUMGR_PARAMS=y
 
   # Do-it-all emulated fixture on mps2/an385: one MCUboot RAM_LOAD image hosting
   # every command group (incl. img). MCUboot serves serial recovery SMP on uart0
