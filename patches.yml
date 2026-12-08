@@ -8,7 +8,7 @@ patches:
   merge-status: false
   module: bootloader/mcuboot
   path: boot-boot-serial-add-COBS-framing-for-raw-serial-recovery.patch
-  sha256sum: a2a60b134fabb07417a330cb77ec6a756c8a4927fbbbd9797b13670168468bd7
+  sha256sum: 5884bd20aa6e3b51abf4a43f7f37a8f452f19289258363d834599b592b90c14d
   upstreamable: true
 - author: Hidden
   date: '2026-04-26'
