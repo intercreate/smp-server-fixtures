@@ -390,6 +390,7 @@ tests:
   # ---------------------------------------------------------------------------
   smp_server.fixture.serial_recovery.nrf52840dk:
     sysbuild: true
+    tags: [smp_server, fixture, mcuboot_serial_wait_for_dfu]
     platform_allow: [nrf52840dk/nrf52840]
     integration_platforms: [nrf52840dk/nrf52840]
     extra_args:
@@ -457,6 +458,7 @@ tests:
   # the signed app dropped into slot0's RAM-backed sim-flash).
   smp_server.fixture.serial_recovery_raw.mps2_an385:
     sysbuild: true
+    tags: [smp_server, fixture, mcuboot_raw_recovery]
     platform_allow: [mps2/an385]
     integration_platforms: [mps2/an385]
     extra_args:
@@ -484,14 +486,14 @@ tests:
 
   # COBS-framed raw recovery: like serial_recovery_raw, but MCUboot wraps each raw
   # SMP packet as COBS(header || payload || CRC16) || 0x00 (intercreate/mcuboot#5,
-  # not upstream -- patches.yml + the build-patched CI job carry it). The app stays
+  # not upstream -- patches.yml + the `patched` CI leg carry it). The app stays
   # plain raw_serial (COBS is an MCUboot boot_serial feature), so the test drives
   # recovery. For smpclient's COBS raw transport.
   smp_server.fixture.serial_recovery_raw_cobs.mps2_an385:
     sysbuild: true
     # `patched`: needs an out-of-tree module patch. The mainline build drops this
-    # tag (--exclude-tag); the build-patched job builds it (--tag) after west patch.
-    tags: [smp_server, fixture, patched]
+    # tag (--exclude-tag); the `patched` leg builds it (--tag) after west patch.
+    tags: [smp_server, fixture, mcuboot_raw_recovery, patched]
     platform_allow: [mps2/an385]
     integration_platforms: [mps2/an385]
     extra_args:
@@ -515,11 +517,11 @@ tests:
   # field names (2 = secondary; DIRECT_IMAGE_UPLOAD) and lists and writes image
   # state (IMAGE_STATE), so it can stage an A/B update like the app. The preload is
   # the padded, confirmed image (an unmarked one would be erased at first boot);
-  # `patched` carries zephyrproject-rtos/zephyr#107960, without which the app always
-  # reports slot 0 as active.
+  # `img_ram_load_with_revert` needs zephyrproject-rtos/zephyr#107960, without which
+  # the app always reports slot 0 as active.
   smp_server.fixture.serial_recovery_revert.mps2_an385:
     sysbuild: true
-    tags: [smp_server, fixture, patched]
+    tags: [smp_server, fixture, img_ram_load_with_revert]
     platform_allow: [mps2/an385]
     integration_platforms: [mps2/an385]
     extra_args:
@@ -546,13 +548,14 @@ tests:
       - *mps2_doitall_mcuboot_dbg
       - &mps2_recovery_direct mcuboot_CONFIG_MCUBOOT_SERIAL_DIRECT_IMAGE_UPLOAD=y
       - &mps2_recovery_state mcuboot_CONFIG_BOOT_SERIAL_IMG_GRP_IMAGE_STATE=y
+      - &mcuboot_warnings_not_errors mcuboot_EXTRA_CFLAGS=-Wno-error=unused-variable
 
   # serial_recovery_revert, but the app's upload `image` field is also a slot + 1
   # (CONFIG_MCUMGR_GRP_IMG_DIRECT_UPLOAD), as recovery's is: 1 = slot 0, 2 = slot 1,
   # 0 = any unused, non-active slot (intercreate/smpmgr#3).
   smp_server.fixture.serial_recovery_revert_direct_upload.mps2_an385:
     sysbuild: true
-    tags: [smp_server, fixture, patched]
+    tags: [smp_server, fixture, img_ram_load_with_revert]
     platform_allow: [mps2/an385]
     integration_platforms: [mps2/an385]
     extra_args:
@@ -568,6 +571,7 @@ tests:
       - *mps2_doitall_mcuboot_dbg
       - *mps2_recovery_direct
       - *mps2_recovery_state
+      - *mcuboot_warnings_not_errors
       - CONFIG_MCUMGR_GRP_IMG_DIRECT_UPLOAD=y
 
   # mps2/an385 buffer-size matrix on the do-it-all RAM_LOAD image: the same
@@ -666,7 +670,7 @@ tests:
   # swaps, reverts and confirms persist across resets.
   smp_server.fixture.serial_recovery_swap.mps2_an385:
     sysbuild: true
-    tags: &mps2_matrix_tags [smp_server, fixture, zephyr_matrix]
+    tags: &mps2_xip_tags [smp_server, fixture, mcuboot_xip_partition_address]
     platform_allow: [mps2/an385]
     integration_platforms: [mps2/an385]
     extra_args:
@@ -700,7 +704,7 @@ tests:
   # swapped in at one reset and reverted at the next.
   smp_server.fixture.serial_recovery_swap_2_images.mps2_an385:
     sysbuild: true
-    tags: *mps2_matrix_tags
+    tags: *mps2_xip_tags
     platform_allow: [mps2/an385]
     integration_platforms: [mps2/an385]
     extra_args:
@@ -718,7 +722,7 @@ tests:
 
   smp_server.fixture.serial_recovery_swap_no_image_state.mps2_an385:
     sysbuild: true
-    tags: *mps2_matrix_tags
+    tags: *mps2_xip_tags
     platform_allow: [mps2/an385]
     integration_platforms: [mps2/an385]
     extra_args:
@@ -743,6 +747,7 @@ tests:
   # image installed into slot 0. Writes to slot 1 persist across resets.
   smp_server.fixture.serial_recovery_direct_xip_revert.mps2_an385:
     sysbuild: true
+    tags: *mps2_xip_tags
     platform_allow: [mps2/an385]
     integration_platforms: [mps2/an385]
     extra_args:
@@ -762,6 +767,7 @@ tests:
       - *mps2_xip_overlay
       - *mps2_doitall_mcuboot
       - SB_CONFIG_MCUBOOT_MODE_DIRECT_XIP_WITH_REVERT=y
+      - *mcuboot_warnings_not_errors
       - *mps2_doitall_unsigned
       - *mps2_doitall_hex
       - *mps2_doitall_log

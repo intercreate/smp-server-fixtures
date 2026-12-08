@@ -24,9 +24,9 @@ ships a machine-readable [`manifest.json`](#manifest) describing every fixture.
 | **`serial`** (roomy) | mps2 | Cortex-M3, 4 MB SRAM via a flash overlay: one runnable image with **every** non-img group, fs file round-trips, and large buffers. |
 | **`serial_recovery`** | mps2 | Do-it-all MCUboot RAM_LOAD image — boots **straight into the full app** (every group incl. img) serving SMP on uart0 and logging on uart1. `os reset boot_mode=1` re-enters MCUboot **serial recovery** on demand (the boot mode is retained across the soft reset; slot0 is not, see [the loader note](#qemus-loader-re-copies-a-preload-on-every-reset)). Recovery advertises the MCUmgr params command, so a client can negotiate buffers against the bootloader (see `recovery_buf_size`). Launched with two QEMU loaders: the MCUboot `.hex` plus the `.signed.bin` dropped into slot0. |
 | **`serial_recovery_raw`** | mps2 | The `serial_recovery` image, but both MCUboot recovery and the app speak the **raw** (non-console) SMP serial encoding — no base64/CRC/console framing, packets framed by the SMP header length (`CONFIG_BOOT_SERIAL_RAW_PROTOCOL` + `CONFIG_UART_MCUMGR_RAW_PROTOCOL`). For testing a client's raw serial transport against a real recovery server. Same two-loader launch as `serial_recovery`. |
-| **`serial_recovery_raw_cobs`** | mps2 | The `serial_recovery_raw` image, but MCUboot recovery wraps each raw SMP packet as `COBS(header ‖ payload ‖ CRC16) ‖ 0x00` (`CONFIG_BOOT_SERIAL_RAW_PROTOCOL_COBS`) — a self-synchronising, CRC-checked framing. Needs an out-of-tree MCUboot patch ([intercreate/mcuboot#5](https://github.com/intercreate/mcuboot/pull/5)) carried by [`patches.yml`](patches.yml); built by the isolated `build-patched` CI job so every other fixture stays on pinned upstream sources. The app stays plain raw. |
-| **`serial_recovery_revert`** | mps2 | The do-it-all recovery image under MCUboot **RAM_LOAD_WITH_REVERT**: an upload that isn't marked is erased at the next reset ("Erasing faulty image"), and a test-marked one boots once and is reverted unless the app confirms it. Recovery adds `MCUBOOT_SERIAL_DIRECT_IMAGE_UPLOAD` (recovery `image` 2 = the secondary slot) and `BOOT_SERIAL_IMG_GRP_IMAGE_STATE` (image state read and write), so it can stage an A/B update like the app. Slot0 is preloaded with the padded, confirmed `.signed.confirmed.bin`. Built by `build-patched`: the app carries a backport of [zephyrproject-rtos/zephyr#107960](https://github.com/zephyrproject-rtos/zephyr/pull/107960), without which `img_mgmt` reports slot 0 as active in this mode. |
-| **`serial_recovery_revert_direct_upload`** | mps2 | `serial_recovery_revert` with `CONFIG_MCUMGR_GRP_IMG_DIRECT_UPLOAD`: the app's upload `image` field is a slot + 1 (1 = slot 0, 2 = slot 1, 0 = any unused, non-active slot). Built by `build-patched`, as above. |
+| **`serial_recovery_raw_cobs`** | mps2 | The `serial_recovery_raw` image, but MCUboot recovery wraps each raw SMP packet as `COBS(header ‖ payload ‖ CRC16) ‖ 0x00` (`CONFIG_BOOT_SERIAL_RAW_PROTOCOL_COBS`) — a self-synchronising, CRC-checked framing. Needs an out-of-tree MCUboot patch ([intercreate/mcuboot#5](https://github.com/intercreate/mcuboot/pull/5)) carried by [`patches.yml`](patches.yml); built by the isolated `patched` CI leg so every other fixture stays on upstream sources. The app stays plain raw. |
+| **`serial_recovery_revert`** | mps2 | The do-it-all recovery image under MCUboot **RAM_LOAD_WITH_REVERT**: an upload that isn't marked is erased at the next reset ("Erasing faulty image"), and a test-marked one boots once and is reverted unless the app confirms it. Recovery adds `MCUBOOT_SERIAL_DIRECT_IMAGE_UPLOAD` (recovery `image` 2 = the secondary slot) and `BOOT_SERIAL_IMG_GRP_IMAGE_STATE` (image state read and write), so it can stage an A/B update like the app. Slot0 is preloaded with the padded, confirmed `.signed.confirmed.bin`. Needs [zephyrproject-rtos/zephyr#107960](https://github.com/zephyrproject-rtos/zephyr/pull/107960) (Zephyr v4.5.0+), without which `img_mgmt` reports slot 0 as active in this mode. |
+| **`serial_recovery_revert_direct_upload`** | mps2 | `serial_recovery_revert` with `CONFIG_MCUMGR_GRP_IMG_DIRECT_UPLOAD`: the app's upload `image` field is a slot + 1 (1 = slot 0, 2 = slot 1, 0 = any unused, non-active slot). |
 | **`serial_recovery_swap`** | mps2 | Execute-in-place MCUboot in its default **swap** mode (swap-using-offset), with the same recovery Kconfigs as `serial_recovery_revert`. Nothing is preloaded: the device starts in serial recovery, and the client installs `.signed.bin` with a recovery `image` 0 upload. From then on, uploads, swaps, reverts and confirms persist across resets. |
 | **`serial_recovery_swap_2_images`** | mps2 | `serial_recovery_swap` with two updateable images: the app's upload `image` field is an image index, and image 1 swaps between slot2 and slot3. MCUboot boots only once both primaries hold an image, so the client installs `.signed.bin` as image 0 (recovery `image` 0) and as image 1 (recovery `image` 3). Zephyr's default policy denies confirming image 1 (`IMG_MGMT_ERR_IMAGE_CONFIRMATION_DENIED`), so a test-marked image 1 swaps in at one reset and back at the next. |
 | **`serial_recovery_swap_no_image_state`** | mps2 | `serial_recovery_swap` without `BOOT_SERIAL_IMG_GRP_IMAGE_STATE`: recovery still uploads to the slot `image` names, but lists no image flags and answers a state write with `ENOTSUP`. |
@@ -38,15 +38,26 @@ The mps2 MCUboot app fixtures enable `os bootloader_info`, so a client can read
 the MCUboot mode (`query=mode`) the app was built for. Zephyr has no mode value
 for RAM_LOAD, so the RAM_LOAD fixtures answer `-1`.
 
-### Zephyr pins
+### Zephyr versions
 
-Every fixture is built at the Zephyr pinned in [`west.yml`](west.yml). The
-fixtures tagged `zephyr_matrix` in `sample.yaml` (`serial_recovery_swap`,
-`serial_recovery_swap_2_images`, `serial_recovery_swap_no_image_state`) are also
-built at each `west-<pin>.yml` pin, so one release ships them once per pin; the
-manifest's `zephyr_version` tells them apart. Zephyr v4.5.0 carries MCUboot
-v2.5.0, whose serial recovery reports no `active` flag and refuses a test mark on
-a primary slot (`EINVAL`).
+Every fixture is built at each Zephyr release in the `zephyr` list of the build
+matrix ([`build.yaml`](.github/workflows/build.yaml)); [`west.yml`](west.yml)
+pins the newest for local builds. The manifest's `zephyr_version` tells the
+copies apart. A fixture that needs what an older release lacks is not built
+there: the matrix excludes its `sample.yaml` tag for that release.
+
+| Tag | Needs |
+| --- | --- |
+| `mcuboot_raw_recovery` | MCUboot's raw serial recovery (mcu-tools/mcuboot@0d77e195) |
+| `img_ram_load_with_revert` | [zephyrproject-rtos/zephyr#107960](https://github.com/zephyrproject-rtos/zephyr/pull/107960) |
+| `mcuboot_xip_partition_address` | MCUboot jumping to the slot partition's address (mcu-tools/mcuboot@4b000fa1), where the mps2 XIP layout maps the slots |
+| `mcuboot_serial_wait_for_dfu` | MCUboot building `BOOT_SERIAL_WAIT_FOR_DFU` in a swap mode (mcu-tools/mcuboot@229068b6) |
+
+Recovery advertises the MCUmgr params command only where MCUboot has it
+([`sysbuild.cmake`](apps/smp-server/sysbuild.cmake)); elsewhere
+`recovery_buf_size` is `null`. MCUboot v2.5.0 (Zephyr v4.5.0) changed what serial recovery
+reports: no `active` flag, and a test mark on a primary slot is refused
+(`EINVAL`).
 
 The authoritative, per-release list (with each fixture's transport, buffers,
 groups, and launch command) is the [manifest](#manifest). Fixtures are defined
@@ -110,7 +121,7 @@ client can build its test registry instead of hardcoding fixture rows. Fields:
 | --- | --- |
 | `artifact` | The fixture's filename in the release. |
 | `target`, `config` | e.g. `native_sim`, `serial_buf256`. |
-| `zephyr_version` | The Zephyr the fixture was built at, as in its artifact name (e.g. `4.5.0`, or a 12-char main SHA). A `zephyr_matrix` fixture has one entry per pin. |
+| `zephyr_version` | The Zephyr release the fixture was built at, as in its artifact name (e.g. `4.5.0`). Each fixture has one entry per release it builds at. |
 | `transport` | `serial`, `serial_raw`, `shell`, `udp`, or `bt`. |
 | `ip_family` | `ipv4` / `ipv6` for UDP, else `null`. |
 | `buf_size`, `buf_count` | The **app** SMP server's `CONFIG_MCUMGR_TRANSPORT_NETBUF_*`. |
